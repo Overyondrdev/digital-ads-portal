@@ -2,9 +2,10 @@
 
 [![CI](https://github.com/Overyondrdev/digital-ads-portal/actions/workflows/ci.yml/badge.svg)](https://github.com/Overyondrdev/digital-ads-portal/actions/workflows/ci.yml)
 
-The Yondr ad library at **https://ads.overyondrdev.com**: find ads (search, filters, grid or matrix), download them
-(one, a selection or a kit), review and approve them, comment and suggest changes, edit their copy (the ads re-render),
-upload new ones, and log which ads each campaign uses. A bell keeps people posted.
+The Yondr ad library at **https://ads.overyondrdev.com**, organised by **campaign**: open a campaign, then find its ads
+(search, filters, grid or matrix), download them (one, a selection or a kit), review and approve them, comment and
+suggest changes, edit their copy (the ads re-render), upload new ones, keep its supporting files and, optionally, log
+where its ads run (placements). A bell keeps people posted.
 
 It is its own Cloudflare Worker (`yondr-ad-portal`), separate from the website (`overyondr-website-v1`: overyondrdev.com,
 `www`, `v1`, `v2`). It moved here from that repository's `ad-portal/` folder with its full history (November 2026).
@@ -12,13 +13,14 @@ It is its own Cloudflare Worker (`yondr-ad-portal`), separate from the website (
 | What | Where |
 | --- | --- |
 | Worker: API, files, uploads | `src/index.ts`; roles `src/roles.ts`; notifications `src/notify.ts`; sign-in check `src/auth.ts`; app files `src/static.ts` |
-| App (no framework, no runtime dependencies) | `public/index.html`, `app.js`, `app.css`, `tour.js`, `brand/` |
+| App (no framework, no runtime dependencies) | `public/index.html`, `app.js` (pages, routing, every view), `app.css`, `tour.js`, `brand/` |
 | Editing (loaded only for editors) | `public/editor.js` (edit an ad, Edit copy tab, history), `public/render.js` (renderer + GIF encoder) |
 | Help center (`/help`) | `public/help.html`, `help.js`, `help.css`; **articles in `public/help-content.js`** |
-| D1 schema (`yondr-ad-portal-db`) | `migrations/0001`–`0004` |
+| D1 schema (`yondr-ad-portal-db`) | `migrations/0001`–`0005` |
 | Ad files (`yondr-ad-portal-assets`, private R2) | served at `/files/<key>`; keys `sets/<set>/…`; motion posters at `<key>.poster.jpg` |
 | Harvard study ads (generated) | `seed/` (90 ads, 30 posters, source images, `manifest.json`) |
 | Ad generator / loader / copy sync | `generator/` (see its README), `scripts/seed.mjs`, `scripts/pull-copy.mjs` |
+| Demo campaigns for local testing (dev only) | `scripts/seed-demo.mjs` (refuses `--remote`) |
 
 ## Sign-in
 
@@ -39,16 +41,52 @@ only served through the Worker.
 | Role | Can |
 | --- | --- |
 | Viewer | Browse, search, download (one, a zip, a kit), comment and suggest changes. Everyone starts here (`DEFAULT_ROLE`). Sees **approved** ads by default. |
-| Editor | + Edit copy and CTA (ads re-render), upload, replace files, set status and run dates, review queue and bulk approve, campaigns, ad sets, copy history. |
-| Admin | + People tab (roles, recent changes, help feedback), delete any ad or campaign. |
+| Editor | + Create, edit and archive campaigns, edit copy and CTA (ads re-render), upload ads and supporting files, replace files, set status and run dates, review queue and bulk approve, placements, copy history. |
+| Admin | + People page (roles, recent changes, help feedback), delete any ad, supporting file or placement. |
 
 Owners (the `OWNER_EMAILS` Worker secret: comma-separated emails, set with
 `npx wrangler -c wrangler.toml secret put OWNER_EMAILS`) are always admins and can't be changed from the portal. Roles live in
 `users`; the API enforces every check (`src/roles.ts`), the UI only hides what you can't do.
 
-Person fields (the campaign **Owner** and **Give someone access** on the People tab) use the shared Yondr people
+Person fields (a campaign's and a placement's **Owner**, and **Give someone access** on the People page) use the shared Yondr people
 picker (`https://auth.overyondrdev.com/people-picker.js`, loaded in `public/index.html`; inputs marked `data-people`):
 type a letter or two and pick from up to 6 people in the Yondr directory. The server-side checks are unchanged.
+
+## Campaigns first
+
+The library's hierarchy is **Campaign → everything else**. In the code and database a campaign is still an `ad_sets`
+row (API `/api/sets`), and what the app calls a **placement** is a `campaigns` row (where and when a campaign's ads
+run). Only the names people see changed; the tables keep theirs so no data moves.
+
+| Page | What |
+| --- | --- |
+| `/` **Campaigns** | A card per campaign: cover ad (a card-shaped motion ad plays while on screen; its poster with reduced motion; editors can pick another), status, dates, summary, approved / in review / needs changes, last update. **Continue where you left off**; search and status filter once there are 4+; archived hidden behind **Show archived**. **New campaign** (editors). |
+| `/c/<campaign>` **Overview** | Hero with the ads at a glance, review progress (click a part to filter the Ads tab), about (status, dates, owner, links), recent activity (activity log + comments), placements only if any exist. |
+| `/c/<campaign>/ads`, `/copy`, `/files`, `/edit`, `/placements` | The tabs. Placements is last and optional (owner's decision: no counts on cards, no nagging empty states). `edit` is editors only. |
+| `/people` | People & permissions (admins), outside any campaign. |
+
+- Every campaign page has a breadcrumb **All campaigns › <campaign ▾>**; the name opens the **switcher** (ARIA combobox:
+  type, ↑ ↓, Enter, Esc) and keeps you on the same tab. The tab row is sticky and shows the campaign's name once the
+  title has scrolled away. Tabs are ARIA tabs (←/→, Home/End); every page and tab has its own URL and back/forward
+  work (History API; the Worker serves `index.html` for these paths, `src/static.ts`).
+- **Campaign fields** (migration `0005`): `status` (active / planned / ended / archived), `start_date`, `end_date`,
+  `owner_email`, `cover_ad_id` (**Use as the campaign's cover** on an ad), `sort_order`, `archived_at`. The address
+  (slug, the id) is chosen at creation and never changes: ad ids and R2 keys start with it.
+- **Archive, never delete**: an archived campaign is read-only (the API returns 409 for uploads, copy edits, new
+  files and placement changes) until restored.
+- **Scoping**: placements only take their own campaign's ads (all paths); `PATCH /api/ads` with `set_id` refuses ads
+  from another campaign; `/api/sets/<id>/placements/<n>` 404s for another campaign's placement; files are per campaign.
+- **Old links** (`/?set=…`, `#ad=…`, `#campaigns`, `#copy`, `#edit`, `#people`) are rewritten in the browser to
+  their new address; an ad without a campaign in the link finds its campaign from the ad id (ids start with it),
+  otherwise the last campaign you opened, otherwise Harvard.
+- Filters are remembered per campaign; notifications and Slack messages link to `/c/<campaign>/ads#ad=<id>`, and the
+  bell shows each item's campaign.
+
+**API** (all writes need editor; `src/roles.ts` + the `editor()` guard): `GET /api/sets` (Campaigns page, with `me`),
+`POST /api/sets` (create), `GET|PATCH /api/sets/<id>` (one campaign / edit, archive, restore, cover),
+`POST /api/sets/<id>/files`, `DELETE /api/sets/<id>/files/<key>` (supporting files), `POST /api/sets/<id>/placements`,
+`PATCH|DELETE /api/sets/<id>/placements/<n>`, `POST /api/sets/<id>/placements/<n>/ads`, `GET /api/sets/<id>/placements.csv`.
+The older `/api/sets/<id>/campaigns`, `/api/campaigns/<n>` and `campaigns.csv` paths still work.
 
 ## How things work
 
@@ -56,13 +94,14 @@ type a letter or two and pick from up to 6 people in the Yondr directory. The se
 fresh object URL (the file itself plays twice, then stops, as ad networks require). Off screen, previews fall back to
 the poster (end card). They play on phones too, and with reduced motion on, since seeing the animation is their purpose.
 Ad URLs carry `?v=<updated_at>` and are cached as `immutable`; replaced files get a new URL. The editor and renderer
-load only for editors (in idle time). One request (`GET /api/sets/<id>`) starts the page: the set, its ads,
-campaigns, the sets list and who you are. Off-screen groups use `content-visibility: auto`.
+load only for editors (in idle time). One request (`GET /api/sets/<id>`) opens a campaign: the campaign, its ads,
+placements, files, recent activity, the campaigns list (for the switcher) and who you are; switching tabs needs no
+request. Pointing at a campaign card prefetches it. Off-screen groups use `content-visibility: auto`.
 
 **Editing copy.** Editors click **Edit** on an ad (or **Edit text** in its details, or a link ending `#ad=<id>/edit`):
 only that ad's text, a live preview (motion ads jump to the scene being edited) and a choice: **Every ad with this
 text** (the shared copy) or **Only this ad** (an override in the ad's `meta.overrides`, shown as “Own copy”; “Go back
-to the shared copy” undoes it). **Edit copy** shows every shared field for set-wide changes, with **History**: every
+to the shared copy” undoes it). **Edit copy** shows every shared field for campaign-wide changes, with **History**: every
 save is kept in `copy_versions`; **Load** puts an old version in the form to preview and save. Ads uploaded as files
 offer **Replace file**. Viewers get **Suggest a change** (a Copy comment); editors get an **Edit text** link on it.
 
@@ -89,17 +128,17 @@ there with a link to the ad.
 (headlines × sizes, one version at a time) and **Download kit** (every size / mobile / desktop, one or all headlines,
 versions, approved only), all as zips sorted into `still/` and `motion/` folders by size.
 
-**Tour and help.** `public/tour.js`: viewer 4 steps, editor 5, admin 6; one “You’re now an editor/admin” step after a
+**Tour and help.** `public/tour.js`: viewer 7 steps, editor 9, admin 10, moving between the Campaigns page and a campaign as it goes (the app passes a `nav` function); one “You’re now an editor/admin” step after a
 promotion; seen state in `users.tour_role`; replay from **Help → Take the tour** or `/?tour=1`. Help center at `/help`
-with search, ⌘K / Ctrl K, role badges and “Was this helpful?” (saved in `help_feedback`, shown on the People tab).
+with search, ⌘K / Ctrl K, role badges and “Was this helpful?” (saved in `help_feedback`, shown on the People page).
 **When a feature changes, update its article in `public/help-content.js`** and the tour step if it moved.
 
 There is no click-through URL in the portal: the ads team sets it in each ad platform.
 
 ## Data
 
-- `ad_sets` (copy as JSON), `ads` (one file each: title, headline, type, size, format, bytes, **R2 key**, poster key,
-  status, run dates, `meta` incl. overrides), `set_files` (source images), `campaigns` + `campaign_ads`.
+- `ad_sets` = **campaigns** (copy as JSON; status, dates, owner, cover since `0005`), `ads` (one file each: title, headline, type, size, format, bytes, **R2 key**, poster key,
+  status, run dates, `meta` incl. overrides), `set_files` (a campaign's supporting files), `campaigns` + `campaign_ads` = **placements**.
 - `reviews`, `comments`, `downloads`; `users` (role, last visit, tour) and `activity` (roles, copy edits, re-renders,
   uploads); `notifications` (one row per recipient); `copy_versions`; `help_feedback`.
 
@@ -111,6 +150,7 @@ echo 'DEV_EMAIL="you@overyondr.com"' > .dev.vars      # stands in for the sign-i
                                                        # send an X-Dev-Email header to act as someone else
 npm run migrate:local
 npm run seed:local -- --by you@overyondr.com           # uploads the ads, posters and source images to local R2
+node scripts/seed-demo.mjs --by you@overyondr.com      # optional, dev only: two fictional "(demo)" campaigns
 npm run dev                                            # http://localhost:8787
 npm run check                                          # what CI runs: types, script syntax, ad sizes
 ```

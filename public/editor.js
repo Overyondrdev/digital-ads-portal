@@ -306,7 +306,7 @@
     }
     function paintScope() {
       scopeEl.innerHTML = '';
-      [['all', 'Every ad with this text', 'Keeps the set consistent. Recommended.'], ['one', 'Only this ad', 'For a fix that only this size or version needs.']].forEach(function (s) {
+      [['all', 'Every ad with this text', 'Keeps the campaign consistent. Recommended.'], ['one', 'Only this ad', 'For a fix that only this size or version needs.']].forEach(function (s) {
         scopeEl.appendChild(h('button', { type: 'button', role: 'radio', class: 'scope-opt', 'aria-checked': String(scope === s[0]), onclick: function () { scope = s[0]; paintScope(); paintFields(); paintFoot(); } },
           [h('b', { text: s[1] }), h('span', { text: s[2] })]));
       });
@@ -390,7 +390,7 @@
       h('div', { class: 'stagebox' }, [h('div', { class: 'canvas' }, [preview])]),
       h('div', { class: 'side' }, [
         h('section', {}, [h('h3', { text: 'Replace this ad’s file' }),
-          ctx.helpLink('replace-file', 'Replacing a file'), h('p', { style: 'margin:0 0 12px;font-size:14px', text: 'This ad was uploaded as a finished file, so its text can’t be edited here. Upload the corrected version: same size and format. It keeps its comments, campaigns and history.' }),
+          ctx.helpLink('replace-file', 'Replacing a file'), h('p', { style: 'margin:0 0 12px;font-size:14px', text: 'This ad was uploaded as a finished file, so its text can’t be edited here. Upload the corrected version: same size and format. It keeps its comments, placements and history.' }),
           inp, h('label', { class: 'drop', for: 'rf-file' }, [h('b', { text: 'Choose the new file' }), h('span', { text: a.format + ', ' + a.w + '×' + a.h })]), errEl]),
       ]),
     ]));
@@ -424,7 +424,7 @@
     var saved = tab.saved, draft = tab.draft, pvs = tab.preview;
     panel.innerHTML = '';
     if (!saved.headlines || !saved.cta) {
-      panel.appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'This ad set has no editable copy' }), h('p', { text: 'Only ads made with the ad template can be edited. To change an uploaded ad, open it and choose Edit to replace its file.' })]));
+      panel.appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'This campaign has no editable copy' }), h('p', { text: 'Only ads made with the ad template can be edited. To change an uploaded ad, open it and choose Edit to replace its file.' })]));
       return;
     }
     if (!saved.headlines.some(function (x) { return x.id === pvs.headline; })) pvs.headline = saved.headlines[0].id;

@@ -55,8 +55,11 @@ export const STATIC: Record<string, File> = {
   '/brand/fonts/OFL-InterTight.txt': { body: oflInter, type: 'text/plain; charset=utf-8', cache: day },
 };
 
+// The app's own pages (one HTML file; app.js routes them): / (Campaigns), /c/<campaign>[/<tab>], /people.
+const APP_PAGE = /^\/(?:index\.html|people|c\/[a-z0-9-]{2,160}(?:\/(?:overview|ads|placements|copy|files|edit))?)\/?$/;
+
 export function serveStatic(path: string): Response {
-  const f = STATIC[path === '/index.html' ? '/' : path === '/help/' || path === '/help.html' ? '/help' : path];
+  const f = STATIC[APP_PAGE.test(path) ? '/' : path === '/help/' || path === '/help.html' ? '/help' : path];
   const headers = { 'x-robots-tag': 'noindex', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' };
   if (!f) return new Response('Not found', { status: 404, headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
   return new Response(f.body, { headers: { ...headers, 'content-type': f.type, 'cache-control': f.cache } });

@@ -27,7 +27,7 @@ export async function notify(env: NotifyEnv, to: string[], n: Note, ctx?: Execut
         .bind(email, n.kind, n.actor, n.setId ?? null, n.adId ?? null, n.text.slice(0, 500), ts)));
   }
   if (env.SLACK_WEBHOOK_URL) {
-    const link = n.adId ? `${PORTAL}/#ad=${n.adId}` : PORTAL;
+    const link = n.setId ? `${PORTAL}/c/${n.setId}/ads${n.adId ? '#ad=' + n.adId : ''}` : n.adId ? `${PORTAL}/#ad=${n.adId}` : PORTAL;
     const post = fetch(env.SLACK_WEBHOOK_URL, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: `${n.text} <${link}|Open in the ad library>` }) }).catch(() => {});
     if (ctx) ctx.waitUntil(post); else await post;
@@ -43,7 +43,8 @@ export async function inbox(request: Request, env: NotifyEnv, email: string, sub
     return json({ ok: true });
   }
   const [items, unread] = await env.DB.batch([
-    env.DB.prepare('SELECT * FROM notifications WHERE email = ? ORDER BY id DESC LIMIT 40').bind(email),
+    // With the campaign's name, so the bell shows which campaign each item is about.
+    env.DB.prepare('SELECT n.*, s.name AS set_name FROM notifications n LEFT JOIN ad_sets s ON s.id = n.set_id WHERE n.email = ? ORDER BY n.id DESC LIMIT 40').bind(email),
     env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE email = ? AND read_at IS NULL').bind(email),
   ]);
   return json({ items: items.results, unread: (unread.results[0] as any).n || 0 });
