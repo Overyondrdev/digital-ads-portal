@@ -2,9 +2,11 @@
 //
 // Sign-in: the Yondr Google sign-in (auth.overyondrdev.com). The Worker verifies its session cookie (src/auth.ts);
 // signed-out pages are sent to sign in, and API calls and files without a session get a 401.
-//   /            the app (public/: index.html, app.js, app.css, brand files), bundled into the script (src/static.ts)
+//   /            the app (public/: index.html, app.js, app.css, brand files), bundled into the script (src/static.ts);
+//                its pages: / (Campaigns), /c/<campaign>[/<tab>], /people
 //   /files/<key> ad files from R2 (AD_ASSETS); the bucket itself is private
-//   /api/*       JSON API over D1 (DB): ad sets, ads, uploads, copy edits, reviews, comments, campaigns, downloads, people
+//   /api/*       JSON API over D1 (DB): campaigns (/api/sets), ads, uploads, copy edits, reviews, comments, placements,
+//                supporting files, downloads, people
 //   /render/*    the ad template (generator/ad.html + fonts) the portal uses to re-render ads after copy edits
 // Who can do what: src/roles.ts (viewer / editor / admin).
 
@@ -91,20 +93,50 @@ async function file(request: Request, env: Env, key: string): Promise<Response> 
   return new Response(obj.body, { headers });
 }
 
-// ------------------------------------------------------------------ sets
-async function listSets(env: Env) {
-  const { results } = await env.DB.prepare(`SELECT s.id, s.name, s.summary, s.created_at,
-      (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status != 'archived') AS ad_count
-    FROM ad_sets s ORDER BY s.created_at DESC`).all();
-  return json({ sets: results });
+// ------------------------------------------------------------------ campaigns (table ad_sets)
+// A campaign is the top of the library: its ads, placements (table `campaigns`), copy and supporting files.
+// The table keeps its old name; the app calls these rows "campaigns" and the `campaigns` rows "placements".
+const SET_STATUSES = ['planned', 'active', 'ended', 'archived'];
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])$/;
+
+// The ad shown on a campaign's card: the chosen cover, else a card-shaped (300x250-like) motion ad so the card moves,
+// else a card-shaped still; approved first. Motion covers come with their poster (the still for reduced motion).
+const COVER = `(SELECT a.id FROM ads a WHERE a.set_id = s.id AND a.status != 'archived'
+    ORDER BY (a.id = s.cover_ad_id) DESC, (a.width >= a.height AND a.width <= a.height * 1.4) DESC, (a.kind = 'motion' AND a.poster_key IS NOT NULL) DESC,
+      (a.status = 'approved') DESC, (a.width = 300 AND a.height = 250) DESC, a.id LIMIT 1)`;
+
+async function listSets(env: Env, who: Who) {
+  await seen(env, who.email);
+  const { results } = await env.DB.prepare(`SELECT s.id, s.name, s.summary, s.status, s.start_date, s.end_date, s.owner_email, s.sort_order,
+      s.created_at, s.updated_at, s.archived_at, ${COVER} AS cover_id,
+      (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status != 'archived') AS ad_count,
+      (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status = 'approved') AS approved,
+      (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status = 'in_review') AS in_review,
+      (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status = 'needs_changes') AS needs_changes,
+      (SELECT COUNT(*) FROM campaigns c WHERE c.set_id = s.id) AS placements,
+      (SELECT COUNT(*) FROM campaigns c WHERE c.set_id = s.id AND c.status = 'live') AS live_placements,
+      MAX(s.updated_at, COALESCE((SELECT MAX(a.updated_at) FROM ads a WHERE a.set_id = s.id), ''), COALESCE((SELECT MAX(c.updated_at) FROM campaigns c WHERE c.set_id = s.id), '')) AS last_activity
+    FROM ad_sets s ORDER BY s.sort_order IS NULL, s.sort_order, s.created_at DESC`).all<any>();
+  const coverIds = results.map((r) => r.cover_id).filter(Boolean);
+  const covers: Record<string, any> = {};
+  if (coverIds.length) {
+    const rows = await env.DB.prepare(`SELECT id, r2_key, poster_key, kind, width, height, headline, title, bytes, updated_at, meta FROM ads WHERE id IN (${coverIds.map(() => '?').join(',')})`)
+      .bind(...coverIds).all<any>();
+    for (const { meta, ...r } of rows.results) covers[r.id] = { ...r, duration: parse(meta).duration || null };
+  }
+  return json({
+    me: { email: who.email, role: who.role, owner: who.owner, tourRole: await tourRole(env, who.email) },
+    sets: results.map(({ cover_id, ...r }) => ({ ...r, status: r.status || 'active', cover: cover_id ? covers[cover_id] || null : null })),
+  });
 }
 
 async function getSet(env: Env, id: string, who: Who) {
   const email = who.email;
   await seen(env, email);
   const set = await env.DB.prepare('SELECT * FROM ad_sets WHERE id = ?').bind(id).first<Record<string, any>>();
-  if (!set) return err(404, 'Ad set not found.');
-  const [ads, files, campaigns, links, reviews, mine, comments, downloads] = await env.DB.batch([
+  if (!set) return err(404, 'Campaign not found.');
+  const [ads, files, campaigns, links, reviews, mine, comments, downloads, sets, activity, recent] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM ads WHERE set_id = ? ORDER BY id').bind(id),
     env.DB.prepare('SELECT * FROM set_files WHERE set_id = ? ORDER BY created_at').bind(id),
     env.DB.prepare(`SELECT c.*, (SELECT COUNT(*) FROM campaign_ads x WHERE x.campaign_id = c.id) AS ad_count FROM campaigns c WHERE c.set_id = ?
@@ -114,6 +146,13 @@ async function getSet(env: Env, id: string, who: Who) {
     env.DB.prepare('SELECT r.ad_id, r.value FROM reviews r JOIN ads a ON a.id = r.ad_id WHERE a.set_id = ? AND r.email = ?').bind(id, email || ''),
     env.DB.prepare('SELECT c.ad_id, COUNT(*) AS n FROM comments c JOIN ads a ON a.id = c.ad_id WHERE a.set_id = ? GROUP BY c.ad_id').bind(id),
     env.DB.prepare('SELECT d.ad_id, COUNT(*) AS n FROM downloads d JOIN ads a ON a.id = d.ad_id WHERE a.set_id = ? GROUP BY d.ad_id').bind(id),
+    // The campaign switcher's list (light: the Campaigns page asks GET /api/sets for the full cards).
+    env.DB.prepare(`SELECT s.id, s.name, s.status, s.start_date, s.end_date, (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status != 'archived') AS ad_count
+      FROM ad_sets s ORDER BY s.sort_order IS NULL, s.sort_order, s.created_at DESC`),
+    // Recent activity in this campaign: what the activity log recorded for it, and the latest comments on its ads.
+    env.DB.prepare('SELECT id, actor, action, detail, created_at FROM activity WHERE target = ? ORDER BY id DESC LIMIT 12').bind(id),
+    env.DB.prepare(`SELECT c.id, c.ad_id, c.author_email, c.type, substr(c.body, 1, 160) AS body, c.created_at, a.title AS ad_title FROM comments c JOIN ads a ON a.id = c.ad_id
+      WHERE a.set_id = ? ORDER BY c.id DESC LIMIT 8`).bind(id),
   ]);
   const per: Record<string, any> = {};
   const at = (k: string) => (per[k] ||= { campaigns: [], up: 0, down: 0, mine: 0, comments: 0, downloads: 0 });
@@ -124,25 +163,123 @@ async function getSet(env: Env, id: string, who: Who) {
   for (const r of downloads.results as any[]) at(r.ad_id).downloads = r.n;
   return json({
     me: { email, role: who.role, owner: who.owner, tourRole: await tourRole(env, email) },
-    sets: (await env.DB.prepare(`SELECT s.id, s.name, (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status != 'archived') AS ad_count FROM ad_sets s ORDER BY s.created_at DESC`).all()).results,
-    set: { ...set, copy: parse(set.copy) },
+    sets: sets.results,
+    set: { ...set, status: set.status || 'active', copy: parse(set.copy) },
     ads: (ads.results as any[]).map((a) => ({ ...a, meta: parse(a.meta), stats: at(a.id) })),
     files: files.results,
-    campaigns: campaigns.results,
+    campaigns: campaigns.results,   // placements (kept as "campaigns" so older pages still work)
+    activity: (activity.results as any[]).map((a) => ({ ...a, detail: parse(a.detail) })),
+    comments: recent.results,
     channels: CHANNELS,
   });
 }
 
-async function createSet(request: Request, env: Env, email: string) {
+// Campaign fields from a form. partial: only the fields sent (PATCH).
+function setFields(b: any, partial: boolean): { out?: Record<string, unknown>; error?: string } {
+  const out: Record<string, unknown> = {};
+  if (!partial || 'name' in b) { const n = clip(b.name, 120); if (!n) return { error: 'Give the campaign a name.' }; out.name = n; }
+  if ('summary' in b) out.summary = clip(b.summary, 1000) || null;
+  if ('status' in b) { if (!SET_STATUSES.includes(b.status)) return { error: 'Choose planned, active or ended.' }; out.status = b.status; }
+  for (const k of ['start_date', 'end_date']) if (k in b) {
+    if (b[k] && !date(b[k])) return { error: 'Use dates like 2027-01-31.' };
+    out[k] = date(b[k]);
+  }
+  if ('owner_email' in b) {
+    const o = clip(b.owner_email, 200).toLowerCase();
+    if (o && !EMAIL.test(o)) return { error: 'Pick the owner from the list, or leave it empty.' };
+    out.owner_email = o || null;
+  }
+  for (const k of ['study_url', 'release_url']) if (k in b) {
+    const raw = clip(b[k], 1000);
+    if (raw && !url(raw)) return { error: 'Links must be full web addresses, starting with https://' };
+    out[k] = raw ? url(raw) : null;
+  }
+  if ('sort_order' in b) out.sort_order = Number.isInteger(b.sort_order) ? b.sort_order : null;
+  return { out };
+}
+const datesInOrder = (start: unknown, end: unknown) => !start || !end || String(start) <= String(end);
+
+async function createSet(request: Request, env: Env, who: Who) {
   const b: any = await request.json().catch(() => ({}));
-  const name = clip(b.name, 120);
-  if (!name) return err(400, 'Give the ad set a name.');
-  let id = slug(b.id || name) || 'ads';
-  if (await env.DB.prepare('SELECT 1 FROM ad_sets WHERE id = ?').bind(id).first()) id += '-' + Date.now().toString(36);
+  const { out, error } = setFields(b, false);
+  if (error || !out) return err(400, error || 'Invalid campaign.');
+  if (!datesInOrder(out.start_date, out.end_date)) return err(400, 'The end date is before the start date.');
+  if (out.status === 'archived') return err(400, 'A new campaign can’t start archived.');
+  // The address (slug) is chosen once: ad ids and file keys start with it, so it can’t change later.
+  const chosen = typeof b.id === 'string' && b.id.trim() !== '';
+  let id = chosen ? String(b.id).trim().toLowerCase() : slug(out.name);
+  if (chosen && !SLUG.test(id)) return err(400, 'The address can use lowercase letters, numbers and hyphens (2 to 60), and can’t start or end with a hyphen.');
+  if (!SLUG.test(id)) id = 'campaign-' + Date.now().toString(36);
+  if (await env.DB.prepare('SELECT 1 FROM ad_sets WHERE id = ?').bind(id).first()) {
+    if (chosen) return err(409, 'Another campaign already uses that address. Choose a different one.');
+    id = (id.slice(0, 50) + '-' + Date.now().toString(36)).slice(0, 60);
+  }
   const ts = now();
-  await env.DB.prepare('INSERT INTO ad_sets (id, name, summary, study_url, release_url, copy, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, name, clip(b.summary, 1000) || null, url(b.study_url), url(b.release_url), '{}', email, ts, ts).run();
+  await env.DB.prepare(`INSERT INTO ad_sets (id, name, summary, study_url, release_url, copy, created_by, created_at, updated_at, status, start_date, end_date, owner_email, sort_order)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, out.name, out.summary ?? null, out.study_url ?? null, out.release_url ?? null, '{}', who.email, ts, ts, out.status || 'active',
+      out.start_date ?? null, out.end_date ?? null, out.owner_email === undefined ? who.email : out.owner_email, out.sort_order ?? null).run();
+  await log(env, who.email, 'campaign_created', id, { name: out.name });
   return json({ id }, 201);
+}
+
+async function updateSet(request: Request, env: Env, id: string, who: Who) {
+  const set = await env.DB.prepare('SELECT * FROM ad_sets WHERE id = ?').bind(id).first<Record<string, any>>();
+  if (!set) return err(404, 'Campaign not found.');
+  const b: any = await request.json().catch(() => ({}));
+  if ('id' in b && b.id !== id) return err(400, 'A campaign’s address can’t change: its ads and files are stored under it.');
+  const { out, error } = setFields(b, true);
+  if (error || !out) return err(400, error || 'Invalid campaign.');
+  if ('cover_ad_id' in b) {
+    if (b.cover_ad_id && !(await env.DB.prepare('SELECT 1 FROM ads WHERE id = ? AND set_id = ?').bind(String(b.cover_ad_id), id).first()))
+      return err(400, 'That ad isn’t in this campaign.');
+    out.cover_ad_id = b.cover_ad_id || null;
+  }
+  const start = 'start_date' in out ? out.start_date : set.start_date, end = 'end_date' in out ? out.end_date : set.end_date;
+  if (!datesInOrder(start, end)) return err(400, 'The end date is before the start date.');
+  if ('status' in out && out.status !== set.status) out.archived_at = out.status === 'archived' ? now() : null;
+  const keys = Object.keys(out).filter((k) => out[k] !== set[k]);
+  if (!keys.length) return json({ ok: true, changed: [] });
+  await env.DB.prepare(`UPDATE ad_sets SET ${keys.map((k) => k + ' = ?').join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => out[k]), now(), id).run();
+  const action = keys.includes('status') && out.status === 'archived' ? 'campaign_archived' : keys.includes('status') && set.status === 'archived' ? 'campaign_restored' : 'campaign_updated';
+  await log(env, who.email, action, id, { changed: keys.filter((k) => k !== 'archived_at') });
+  return json({ ok: true, changed: keys });
+}
+
+// Archived campaigns are read-only (restore one to change it again). Returns an error response, or null to go on.
+async function writable(env: Env, setId: string): Promise<Response | null> {
+  const s = await env.DB.prepare('SELECT status FROM ad_sets WHERE id = ?').bind(setId).first<{ status: string }>();
+  if (!s) return err(404, 'Campaign not found.');
+  if (s.status === 'archived') return err(409, 'This campaign is archived. Restore it to make changes.');
+  return null;
+}
+
+// ------------------------------------------------------------------ supporting files (the Files tab)
+const FILE_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+async function uploadSetFile(request: Request, env: Env, setId: string, email: string) {
+  const form = await request.formData().catch(() => null);
+  const f = form?.get('file');
+  if (!form || !f || typeof f === 'string') return err(400, 'Choose a file to upload.');
+  const ext = FILE_TYPES[f.type];
+  if (!ext) return err(400, 'Upload a JPEG, PNG, GIF, WebP or PDF file.');
+  if (f.size > MAX_UPLOAD) return err(400, 'That file is over 20 MB.');
+  const base = (slug(f.name.replace(/\.[a-z0-9]+$/i, '')) || 'file').slice(0, 60);
+  const key = `sets/${setId}/files/${Date.now().toString(36)}-${base}.${ext}`;
+  const name = clip(form.get('name'), 120) || f.name.slice(0, 120);
+  await env.AD_ASSETS.put(key, await f.arrayBuffer(), { httpMetadata: { contentType: f.type }, customMetadata: { uploadedBy: email, originalName: f.name.slice(0, 200) } });
+  await env.DB.prepare('INSERT INTO set_files (r2_key, set_id, name, alt, content_type, bytes, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(key, setId, name, clip(form.get('alt'), 300) || null, f.type, f.size, email, now()).run();
+  await log(env, email, 'file_uploaded', setId, { name });
+  return json({ key }, 201);
+}
+async function deleteSetFile(env: Env, setId: string, key: string, who: Who) {
+  const row = await env.DB.prepare('SELECT * FROM set_files WHERE r2_key = ? AND set_id = ?').bind(key, setId).first<Record<string, any>>();
+  if (!row) return err(404, 'File not found in this campaign.');
+  if (row.uploaded_by !== who.email && !can(who, 'admin')) return err(403, 'Only the person who uploaded this file, or an admin, can delete it.');
+  await env.DB.prepare('DELETE FROM set_files WHERE r2_key = ?').bind(key).run();
+  await env.AD_ASSETS.delete(key);
+  await log(env, who.email, 'file_deleted', setId, { name: row.name });
+  return json({ ok: true });
 }
 
 // ------------------------------------------------------------------ ads
@@ -155,7 +292,8 @@ async function savePoster(env: Env, form: FormData, key: string): Promise<string
   return pkey;
 }
 async function upload(request: Request, env: Env, setId: string, email: string) {
-  if (!(await env.DB.prepare('SELECT 1 FROM ad_sets WHERE id = ?').bind(setId).first())) return err(404, 'Ad set not found.');
+  const blocked = await writable(env, setId);
+  if (blocked) return blocked;
   const form = await request.formData().catch(() => null);
   const f = form?.get('file');
   if (!form || !f || typeof f === 'string') return err(400, 'Choose a file to upload.');
@@ -206,6 +344,11 @@ async function bulkStatus(request: Request, env: Env, who: Who, ctx: ExecutionCo
   const ids = (Array.isArray(b.ids) ? b.ids : []).filter((x: unknown) => typeof x === 'string' && ID.test(x)).slice(0, 500);
   if (!ids.length) return err(400, 'Choose some ads.');
   if (!STATUSES.includes(b.status)) return err(400, 'Unknown status.');
+  // Pages send the campaign they show: every ad must belong to it (no changes across campaigns by mistake).
+  if (typeof b.set_id === 'string') {
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ads WHERE set_id = ? AND id IN (${ids.map(() => '?').join(',')})`).bind(b.set_id, ...ids).first<{ n: number }>();
+    if ((n?.n || 0) !== ids.length) return err(400, 'Some of those ads aren’t in this campaign. Reload the page and try again.');
+  }
   const ts = now();
   await env.DB.batch(ids.map((id: string) => env.DB.prepare('UPDATE ads SET status = ?, updated_at = ? WHERE id = ?').bind(b.status, ts, id)));
   if (b.status === 'needs_changes') await notifyChanges(env, ids, who, ctx);
@@ -288,51 +431,70 @@ function campaignFields(b: any, partial: boolean): { out?: Record<string, unknow
   return { out };
 }
 
-async function setCampaignAds(env: Env, id: number, add: string[], remove: string[], email: string) {
+// A placement only takes ads from its own campaign: anything else is refused before writing.
+async function setCampaignAds(env: Env, id: number, add: string[], remove: string[], email: string): Promise<string | null> {
+  if (add.length) {
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ads a JOIN campaigns c ON c.set_id = a.set_id WHERE c.id = ? AND a.id IN (${add.map(() => '?').join(',')})`)
+      .bind(id, ...add).first<{ n: number }>();
+    if ((n?.n || 0) !== new Set(add).size) return 'Some of those ads belong to another campaign. A placement can only use its own campaign’s ads.';
+  }
   const ts = now();
   await env.DB.batch([
     ...add.map((a) => env.DB.prepare('INSERT OR IGNORE INTO campaign_ads (campaign_id, ad_id, added_by, added_at) SELECT ?, id, ?, ? FROM ads WHERE id = ?').bind(id, email, ts, a)),
     ...remove.map((a) => env.DB.prepare('DELETE FROM campaign_ads WHERE campaign_id = ? AND ad_id = ?').bind(id, a)),
     env.DB.prepare('UPDATE campaigns SET updated_at = ? WHERE id = ?').bind(ts, id),
   ]);
+  return null;
 }
 const ids = (a: unknown) => (Array.isArray(a) ? a : []).filter((x) => typeof x === 'string' && ID.test(x)).slice(0, 500) as string[];
 
+// Placements (table `campaigns`): where and when a campaign's ads run.
 async function createCampaign(request: Request, env: Env, setId: string, email: string) {
-  if (!(await env.DB.prepare('SELECT 1 FROM ad_sets WHERE id = ?').bind(setId).first())) return err(404, 'Ad set not found.');
+  const blocked = await writable(env, setId);
+  if (blocked) return blocked;
   const b: any = await request.json().catch(() => ({}));
   const { out, error } = campaignFields(b, false);
-  if (error || !out) return err(400, error || 'Invalid campaign.');
+  if (error || !out) return err(400, error || 'Invalid placement.');
+  if (!datesInOrder(out.start_date, out.end_date)) return err(400, 'The end date is before the start date.');
+  const add = ids(b.ads);
+  if (add.length) {
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ads WHERE set_id = ? AND id IN (${add.map(() => '?').join(',')})`).bind(setId, ...add).first<{ n: number }>();
+    if ((n?.n || 0) !== new Set(add).size) return err(400, 'Some of those ads belong to another campaign. A placement can only use its own campaign’s ads.');
+  }
   const ts = now();
   const row = await env.DB.prepare(`INSERT INTO campaigns (set_id, name, channel, status, start_date, end_date, owner_email, notes, created_by, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
     .bind(setId, out.name, out.channel || 'google-display', out.status || 'planned', out.start_date ?? null, out.end_date ?? null,
       out.owner_email || email, out.notes ?? null, email, ts, ts).first<{ id: number }>();
-  const add = ids(b.ads);
   if (row && add.length) await setCampaignAds(env, row.id, add, [], email);
+  await log(env, email, 'placement_created', setId, { name: out.name });
   return json({ id: row?.id }, 201);
 }
 
-async function campaignRoute(request: Request, env: Env, id: number, sub: string | undefined, who: Who) {
+// setId: the campaign in the path (/api/sets/<id>/placements/<n>); a placement of another campaign is not found.
+async function campaignRoute(request: Request, env: Env, id: number, sub: string | undefined, who: Who, setId?: string) {
   const email = who.email;
   const c = await env.DB.prepare('SELECT * FROM campaigns WHERE id = ?').bind(id).first<Record<string, any>>();
-  if (!c) return err(404, 'Campaign not found.');
+  if (!c || (setId && c.set_id !== setId)) return err(404, 'Placement not found in this campaign.');
   const m = request.method;
+  if (m !== 'DELETE') { const blocked = await writable(env, c.set_id); if (blocked) return blocked; }
   if (sub === 'ads' && m === 'POST') {
     const b: any = await request.json().catch(() => ({}));
-    await setCampaignAds(env, id, ids(b.add), ids(b.remove), email);
-    return json({ ok: true });
+    const problem = await setCampaignAds(env, id, ids(b.add), ids(b.remove), email);
+    return problem ? err(400, problem) : json({ ok: true });
   }
   if (!sub && m === 'PATCH') {
     const { out, error } = campaignFields(await request.json().catch(() => ({})), true);
-    if (error || !out) return err(400, error || 'Invalid campaign.');
+    if (error || !out) return err(400, error || 'Invalid placement.');
+    if (!datesInOrder('start_date' in out ? out.start_date : c.start_date, 'end_date' in out ? out.end_date : c.end_date)) return err(400, 'The end date is before the start date.');
     const keys = Object.keys(out);
     if (keys.length) await env.DB.prepare(`UPDATE campaigns SET ${keys.map((k) => k + ' = ?').join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => out[k]), now(), id).run();
     return json({ ok: true });
   }
   if (!sub && m === 'DELETE') {
-    if (c.created_by !== email && !can(who, 'admin')) return err(403, 'Only the person who added this campaign, or an admin, can delete it.');
+    if (c.created_by !== email && !can(who, 'admin')) return err(403, 'Only the person who added this placement, or an admin, can delete it.');
     await env.DB.batch([env.DB.prepare('DELETE FROM campaign_ads WHERE campaign_id = ?').bind(id), env.DB.prepare('DELETE FROM campaigns WHERE id = ?').bind(id)]);
+    await log(env, email, 'placement_deleted', c.set_id, { name: c.name });
     return json({ ok: true });
   }
   return err(405, 'Method not allowed');
@@ -345,7 +507,7 @@ async function campaignsCsv(env: Env, setId: string) {
   const cols = ['id', 'name', 'channel', 'status', 'start_date', 'end_date', 'owner_email', 'notes', 'ad_id', 'ad_title', 'ad_size', 'ad_format', 'added_by', 'added_at'];
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = [cols.join(','), ...(results as any[]).map((r) => cols.map((k) => esc(r[k])).join(','))].join('\r\n');
-  return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${setId}-campaigns-${now().slice(0, 10)}.csv"` } });
+  return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${setId}-placements-${now().slice(0, 10)}.csv"` } });
 }
 
 // ------------------------------------------------------------------ copy edits (editors)
@@ -353,8 +515,9 @@ async function campaignsCsv(env: Env, setId: string) {
 // editor's browser (public/render.js) and uploads each new file with replaceFile().
 const LIMITS: Record<string, number> = { eyebrow: 40, cta: 24, ctaShort: 14, source: 140, sourceShort: 60, longHeadline: 120 };
 async function updateCopy(request: Request, env: Env, setId: string, who: Who) {
-  const set = await env.DB.prepare('SELECT copy FROM ad_sets WHERE id = ?').bind(setId).first<{ copy: string }>();
-  if (!set) return err(404, 'Ad set not found.');
+  const set = await env.DB.prepare('SELECT copy, status FROM ad_sets WHERE id = ?').bind(setId).first<{ copy: string; status: string }>();
+  if (!set) return err(404, 'Campaign not found.');
+  if (set.status === 'archived') return err(409, 'This campaign is archived. Restore it to make changes.');
   const cur = parse(set.copy);
   const b: any = await request.json().catch(() => ({}));
   const next = { ...cur };
@@ -475,15 +638,22 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
   if (seg[0] === 'help' && seg[1] === 'feedback' && m === 'POST') return helpFeedback(request, env, who);
   if (seg[0] === 'users') return usersApi(request, env, who, seg[1], ctx);
   if (seg[0] === 'notifications') return inbox(request, env, email, seg[1]);
-  if (seg[0] === 'sets' && seg.length === 1) return m === 'POST' ? editor(() => createSet(request, env, me)) : listSets(env);
+  // Campaigns are /api/sets (the table's name). Placements: /api/sets/<id>/placements[/<n>] (scoped), and the older
+  // /api/sets/<id>/campaigns and /api/campaigns/<n>, which keep working.
+  if (seg[0] === 'sets' && seg.length === 1) return m === 'POST' ? editor(() => createSet(request, env, who)) : listSets(env, who);
   if (seg[0] === 'sets' && seg[1] && ID.test(seg[1])) {
-    if (seg.length === 2 && m === 'GET') return getSet(env, seg[1], who);
-    if (seg[2] === 'ads' && m === 'POST') return editor(() => upload(request, env, seg[1], me));
-    if (seg[2] === 'copy' && m === 'PUT') return editor(() => updateCopy(request, env, seg[1], who).catch((e) => err(400, e.message)));
-    if (seg[2] === 'rerendered' && m === 'POST') return editor(() => logRerender(request, env, seg[1], who, ctx));
-    if (seg[2] === 'copy' && seg[3] === 'versions' && m === 'GET') return editor(() => copyVersions(env, seg[1], seg[4]));
-    if (seg[2] === 'campaigns' && m === 'POST') return editor(() => createCampaign(request, env, seg[1], me));
-    if (seg[2] === 'campaigns.csv' && m === 'GET') return campaignsCsv(env, seg[1]);
+    const sid = seg[1];
+    if (seg.length === 2 && m === 'GET') return getSet(env, sid, who);
+    if (seg.length === 2 && m === 'PATCH') return editor(() => updateSet(request, env, sid, who));
+    if (seg[2] === 'ads' && seg.length === 3 && m === 'POST') return editor(() => upload(request, env, sid, me));
+    if (seg[2] === 'copy' && seg.length === 3 && m === 'PUT') return editor(() => updateCopy(request, env, sid, who).catch((e) => err(400, e.message)));
+    if (seg[2] === 'rerendered' && m === 'POST') return editor(() => logRerender(request, env, sid, who, ctx));
+    if (seg[2] === 'copy' && seg[3] === 'versions' && m === 'GET') return editor(() => copyVersions(env, sid, seg[4]));
+    if ((seg[2] === 'campaigns' || seg[2] === 'placements') && seg.length === 3 && m === 'POST') return editor(() => createCampaign(request, env, sid, me));
+    if (seg[2] === 'placements' && seg[3]) { const n = parseInt(seg[3], 10); if (n) return editor(() => campaignRoute(request, env, n, seg[4], who, sid)); }
+    if ((seg[2] === 'campaigns.csv' || seg[2] === 'placements.csv') && m === 'GET') return campaignsCsv(env, sid);
+    if (seg[2] === 'files' && seg.length === 3 && m === 'POST') return editor(async () => (await writable(env, sid)) || uploadSetFile(request, env, sid, me));
+    if (seg[2] === 'files' && seg[3] && m === 'DELETE') return editor(() => deleteSetFile(env, sid, seg.slice(3).join('/'), who));
   }
   if (seg[0] === 'ads' && seg.length === 1 && m === 'PATCH') return editor(() => bulkStatus(request, env, who, ctx));
   if (seg[0] === 'ads' && seg[1] && ID.test(seg[1])) {
@@ -494,7 +664,7 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
     if (seg[2] === 'comments' && m === 'GET') return comments(env, seg[1]);
     if (seg[2] === 'comments' && m === 'POST') return addComment(request, env, seg[1], me, ctx);
   }
-  if (seg[0] === 'campaigns' && seg[1]) {
+  if ((seg[0] === 'campaigns' || seg[0] === 'placements') && seg[1]) {
     const id = parseInt(seg[1], 10);
     if (id) return editor(() => campaignRoute(request, env, id, seg[2], who));
   }

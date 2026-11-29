@@ -1,5 +1,10 @@
 /* Yondr ad library (ads.overyondrdev.com). No dependencies.
- * Data: /api (src/index.ts, D1). Files: /files/<R2 key>. Sign-in: Cloudflare Access. */
+ * Data: /api (src/index.ts, D1). Files: /files/<R2 key>. Sign-in: the Yondr Google sign-in (src/auth.ts).
+ * Campaigns come first. Pages (one HTML file, routed here with the History API, back/forward work):
+ *   /                      Campaigns: a card per campaign                     (GET /api/sets)
+ *   /c/<campaign>[/<tab>]  one campaign: overview, ads, copy, files, edit, placements (GET /api/sets/<id>, one request)
+ *   /people                People & permissions (admins)
+ * Older links (/?set=…, #ad=…, #campaigns, #copy, #edit, #people) are sent to their new address (legacyTarget). */
 (function () {
   'use strict';
   var CHANNELS = { 'google-display': 'Google Display', dv360: 'DV360', linkedin: 'LinkedIn', meta: 'Meta', programmatic: 'Programmatic', 'direct-buy': 'Direct buy', email: 'Email', website: 'Website', other: 'Other' };
@@ -13,21 +18,29 @@
   var FB_TYPES = [['design', 'Design'], ['content', 'Copy'], ['bug', 'Problem'], ['idea', 'Idea'], ['question', 'Question'], ['praise', 'Love it']];
   var LIMIT = 150000;
 
-  var sets = [];
-  var D = null;            // current set: { set, ads, files, campaigns, me }
+  var sets = [];           // every campaign, light (the switcher): from GET /api/sets/<id> or the Campaigns page
+  var HOME = null;         // the Campaigns page: { sets: cards, me }; .stale after a change, refreshed in the background
+  var D = null;            // current campaign: { set, ads, files, campaigns (placements), activity, comments, me }
   var M = null;            // view model built from D
   var me = null;
   var role = 'viewer';      // viewer | editor | admin (src/roles.ts); the API enforces it, the UI just hides what you can't do
   var ROLE_NAMES = { viewer: 'Viewer', editor: 'Editor', admin: 'Admin' };
   function isEditor() { return role === 'editor' || role === 'admin'; }
   function isAdmin() { return role === 'admin'; }
+  // Editors change campaigns, except archived ones (read-only until restored; the API refuses too).
+  function canChange() { return isEditor() && !!D && D.set.status !== 'archived'; }
   var picked = new Set();
-  // Filters are remembered per browser. Viewers see approved ads by default, editors everything but archived.
-  var f = load('filters2', null);
+  // Filters are remembered per browser and per campaign. Viewers see approved ads by default, editors everything but archived.
+  var f = null;
   function defaults() { return { show: 'all', sizes: [], headline: 'all', status: isEditor() ? 'active' : 'approved', group: 'size', q: '', view: 'grid', matrix: 'in-use' }; }
-  var tab = 'ads';
-  var openCampaign = null;
+  var view = null;          // home | campaign | people | missing
+  var tab = 'overview';
+  var TABS = ['overview', 'ads', 'copy', 'files', 'edit', 'placements'];   // Placements last: optional, low-key
+  var TAB_NAMES = { overview: 'Overview', ads: 'Ads', copy: 'Copy & specs', files: 'Files', edit: 'Edit copy', placements: 'Placements' };
+  var SSTATUS = { active: 'Active', planned: 'Planned', ended: 'Ended', archived: 'Archived' };
+  var openPlacement = null;
   var detailId = null;
+  var adsDirty = true;      // the Ads tab is drawn when it's shown (the Overview opens faster)
 
   // ---------------------------------------------------------------- helpers
   function load(k, d) { try { var v = JSON.parse(localStorage.getItem('yads:' + k)); return v == null ? d : v; } catch (e) { return d; } }
@@ -62,6 +75,11 @@
     back: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.4"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
     replay: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" stroke-width="2.2"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/></svg>',
     copy: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+    up: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V8M7 13l5-5 5 5M4 4h16"/></svg>',
+    file: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8.5 13h7M8.5 17h5"/></svg>',
+    link: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>',
+    archive: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/></svg>',
   };
   // An icon as a node, for buttons built with children: [svg('pen'), 'Edit text'].
   function svg(n) { var t = document.createElement('template'); t.innerHTML = ICON[n]; return t.content.firstChild; }
@@ -154,6 +172,16 @@
   function label(c) { return c.sizeName + ' ' + c.w + '×' + c.h + ' · ' + (VARIANTS[c.variant] || 'Other'); }
   function fileName(c) { return c.key.split('/').pop(); }
   function statusPill(s) { return h('span', { class: 'pill status-' + s, text: ASTATUS[s] || s }); }
+  function campPill(s) { return h('span', { class: 'pill cs-' + (s || 'active'), text: SSTATUS[s] || 'Active' }); }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+  function campUrl(id, t) { return '/c/' + encodeURIComponent(id) + (t && t !== 'overview' ? '/' + t : ''); }
+  // Which campaign an ad belongs to: ad ids start with their campaign's id (the longest match wins).
+  function setForAd(adId) {
+    var best = null;
+    sets.forEach(function (x) { if (adId.indexOf(x.id + '-') === 0 && (!best || x.id.length > best.length)) best = x.id; });
+    return best;
+  }
+  function placementsUsed() { return D && D.campaigns.length > 0; }
 
   // Turn the API's set into what the views use.
   function model(d) {
@@ -229,36 +257,126 @@
     logDownloads([c]);
   }
 
-  // ---------------------------------------------------------------- hero
-  function renderHero() {
+  // ---------------------------------------------------------------- campaign overview (tab)
+  function heroAd(live) {
+    var cover = D.set.cover_ad_id && live.find(function (a) { return a.id === D.set.cover_ad_id; });
+    return cover || live.find(function (a) { return a.kind === 'motion' && a.size === '300x600'; }) || live.find(function (a) { return a.h > a.w; }) || live[0];
+  }
+  function renderOverview() {
     var s = M.set, live = M.ads.filter(function (a) { return a.status !== 'archived'; });
     var stills = live.filter(function (a) { return a.kind === 'still'; }).length;
     var largest = live.reduce(function (n, a) { return Math.max(n, a.bytes); }, 0);
-    var approved = live.filter(function (a) { return a.status === 'approved'; }).length;
-    var hero = live.find(function (a) { return a.kind === 'motion' && a.size === '300x600'; }) || live.find(function (a) { return a.h > a.w; }) || live[0];
-    var el = $('[data-hero]');
-    el.innerHTML = '';
-    el.appendChild(h('div', { class: 'hero-copy' }, [
-      h('p', { class: 'eyebrow', text: 'Ad library · ' + s.name }),
-      h('h1', { id: 'lib-title', html: s.id === 'harvard-study-2026' ? 'Harvard study ads, <em>ready to run.</em>' : '' }, s.id === 'harvard-study-2026' ? null : [s.name + ' ', h('em', { text: 'ads.' })]),
-      h('p', { class: 'lede', text: (s.summary ? s.summary + ' ' : '') + 'Preview the ads, download what you need, review them and log the campaigns they run in.' }),
-      h('ul', { class: 'facts', 'aria-label': 'About this ad set' }, [
-        h('li', {}, [h('b', { text: String(live.length) }), ' ads']),
-        h('li', {}, [h('b', { text: String(M.sizes.length) }), ' sizes']),
-        h('li', {}, [h('b', { text: String(stills) }), ' stills · ', h('b', { text: String(live.length - stills) }), ' motion']),
-        live.length ? h('li', {}, [largest <= LIMIT ? 'All under ' : 'Largest ', h('b', { text: largest <= LIMIT ? '150 KB' : kb(largest) })]) : null,
-        h('li', {}, [h('b', { text: String(approved) }), ' approved']),
+    var count = function (st) { return live.filter(function (a) { return a.status === st; }).length; };
+    var approved = count('approved'), inReview = count('in_review'), changes = count('needs_changes');
+    var hero = heroAd(live);
+    var p = $('[data-panel="overview"]');
+    p.innerHTML = '';
+    var harvard = s.id === 'harvard-study-2026';
+    p.appendChild(h('section', { class: 'hero dark', 'aria-labelledby': 'ov-title' }, [
+      h('div', { class: 'hero-copy' }, [
+        h('p', { class: 'eyebrow', text: 'Campaign overview' }),
+        h('h2', { id: 'ov-title', html: harvard ? 'Harvard study ads, <em>ready to run.</em>' : '' }, harvard ? null : [s.name + ' ', h('em', { text: live.length ? 'ads.' : 'is ready for its ads.' })]),
+        h('p', { class: 'lede', text: (s.summary ? s.summary + ' ' : '') + (live.length ? 'Preview the ads, download what you need and review them.' : 'Upload the campaign’s ads to get started.') }),
+        live.length ? h('ul', { class: 'facts', 'aria-label': 'About these ads' }, [
+          h('li', {}, [h('b', { text: String(live.length) }), ' ads']),
+          h('li', {}, [h('b', { text: String(M.sizes.length) }), ' sizes']),
+          h('li', {}, [h('b', { text: String(stills) }), ' stills · ', h('b', { text: String(live.length - stills) }), ' motion']),
+          h('li', {}, [largest <= LIMIT ? 'All under ' : 'Largest ', h('b', { text: largest <= LIMIT ? '150 KB' : kb(largest) })]),
+        ]) : null,
+        h('div', { class: 'actions' }, [
+          live.length ? h('button', { type: 'button', class: 'btn lime', onclick: function () { setTab('ads'); } }, ['See the ads', svg('arrow')]) : null,
+          live.length ? h('button', { type: 'button', class: 'btn ghost', html: ICON.dl + ' Download all (' + live.length + ')', onclick: function () { downloadZip(live, s.id + '-all-ads.zip'); } }) : null,
+          canChange() ? h('button', { type: 'button', class: 'btn ' + (live.length ? 'ghost' : 'lime'), onclick: uploadForm }, [svg('up'), 'Upload ads']) : null,
+        ]),
       ]),
-      h('div', { class: 'actions' }, [
-        live.length ? h('button', { type: 'button', class: 'btn lime', html: ICON.dl + ' Download all (' + live.length + ')', onclick: function () { downloadZip(live, s.id + '-all-ads.zip'); } }) : null,
-        isEditor() ? h('button', { type: 'button', class: 'btn ghost', text: 'Upload ads', onclick: uploadForm }) : null,
-        isEditor() ? h('button', { type: 'button', class: 'btn ghost', text: 'Edit copy', onclick: function () { setTab('edit'); } }) : null,
-      ]),
+      hero ? h('figure', { class: 'hero-ad' }, [adImg(hero, { width: hero.w, height: hero.h, loading: 'eager' }),
+        h('figcaption', { text: hero.sizeName + ' · ' + (hero.kind === 'motion' ? 'motion' : 'still') })]) : null,
     ]));
-    if (hero) el.appendChild(h('figure', { class: 'hero-ad' }, [adImg(hero, { width: hero.w, height: hero.h, loading: 'eager' }),
-      h('figcaption', { text: hero.sizeName + ' · ' + (hero.kind === 'motion' ? 'motion' : 'still') })]));
-    $('[data-ad-count]').textContent = String(live.length);
-    $('[data-campaign-count]').textContent = String(D.campaigns.length);
+
+    var panels = h('div', { class: 'ov-grid' });
+    // Review progress: where the ads stand. Each part opens the Ads tab filtered to it.
+    var total = approved + inReview + changes;
+    var part = function (n, cls, name, status) {
+      return h('li', {}, [h('button', { type: 'button', class: 'ov-legend', disabled: !n, onclick: function () { showStatus(status); } },
+        [h('span', { class: 'dot status-' + cls, 'aria-hidden': 'true' }), h('b', { text: String(n) }), ' ' + name])]);
+    };
+    panels.appendChild(h('section', { class: 'panel ov-progress', 'aria-labelledby': 'ov-progress-h' }, [
+      h('h3', { id: 'ov-progress-h', text: 'Review progress' }),
+      total ? h('p', { class: 'ov-big' }, [h('b', { text: String(approved) }), ' of ' + plural(total, 'ad') + ' approved']) : h('p', { class: 'ov-big', text: 'No ads yet' }),
+      total ? h('div', { class: 'bar', role: 'img', 'aria-label': approved + ' approved, ' + inReview + ' in review, ' + changes + ' need changes' }, [
+        h('span', { class: 'status-approved', style: 'flex-grow:' + approved }), h('span', { class: 'status-in_review', style: 'flex-grow:' + inReview }), h('span', { class: 'status-needs_changes', style: 'flex-grow:' + changes })]) : null,
+      total ? h('ul', { class: 'ov-legends' }, [part(approved, 'approved', 'approved', 'approved'), part(inReview, 'in_review', 'in review', 'in_review'), part(changes, 'needs_changes', 'need changes', 'needs_changes')]) : null,
+      isEditor() && inReview ? h('button', { type: 'button', class: 'btn forest sm', onclick: reviewQueue }, ['Review ' + plural(inReview, 'ad'), svg('arrow')]) : null,
+      !isEditor() && total && !approved ? h('p', { class: 'hint', text: 'Nothing is approved yet. You can look at the ads in review, but check with an editor before using one.' }) : null,
+    ]));
+    // About: dates, owner, links.
+    var links = [[s.study_url, 'Reference'], [s.release_url, 'Second reference']].filter(function (l) { return l[0]; });
+    var host = function (u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
+    panels.appendChild(h('section', { class: 'panel ov-about', 'aria-labelledby': 'ov-about-h' }, [
+      h('h3', { id: 'ov-about-h', text: 'About this campaign' }),
+      h('dl', { class: 'specs' }, [
+        h('dt', { text: 'Status' }), h('dd', {}, [campPill(s.status)]),
+        h('dt', { text: 'Dates' }), h('dd', { text: dates(s.start_date, s.end_date) || 'Not set' }),
+        h('dt', { text: 'Owner' }), h('dd', { text: s.owner_email ? person(s.owner_email) + ' (' + s.owner_email + ')' : 'Not set' }),
+        h('dt', { text: 'Created' }), h('dd', { text: person(s.created_by) + ', ' + fmtDate(String(s.created_at).slice(0, 10)) }),
+      ]),
+      links.length ? h('ul', { class: 'ov-links' }, links.map(function (l) {
+        return h('li', {}, [h('a', { href: l[0], target: '_blank', rel: 'noopener' }, [h('span', { text: host(l[0]) }), svg('link')])]);
+      })) : null,
+      isEditor() ? h('div', { class: 'ov-foot' }, [
+        h('button', { type: 'button', class: 'linkbtn', onclick: function () { campaignSetForm(D.set); } }, [svg('pen'), 'Edit details']),
+        canChange() && !placementsUsed() ? h('button', { type: 'button', class: 'linkbtn quiet', text: 'Add where these ads run (optional)', onclick: function () { setTab('placements'); } }) : null,
+      ]) : null,
+    ]));
+    // Placements, only when some are logged: they're optional.
+    if (placementsUsed()) {
+      panels.appendChild(h('section', { class: 'panel ov-places', 'aria-labelledby': 'ov-places-h' }, [
+        h('h3', { id: 'ov-places-h', text: 'Where these ads run' }),
+        h('ul', { class: 'uses' }, D.campaigns.slice(0, 4).map(function (k) {
+          return h('li', {}, [h('span', { class: 'pill ' + k.status, text: CSTATUS[k.status] }), h('span', { class: 'name', text: k.name }),
+            h('span', { class: 'muted-ink', text: [CHANNELS[k.channel] || k.channel, dates(k.start_date, k.end_date)].filter(Boolean).join(' · ') })]);
+        })),
+        h('button', { type: 'button', class: 'linkbtn', onclick: function () { setTab('placements'); } }, [D.campaigns.length > 4 ? 'All ' + D.campaigns.length + ' placements' : 'Open placements', svg('arrow')]),
+      ]));
+    }
+    panels.appendChild(activityPanel());
+    p.appendChild(panels);
+  }
+  // Ads tab, filtered to one status (from the Overview's progress).
+  function showStatus(st) { f.status = st; saveF(); setTab('ads'); renderToolbar(); renderGrid(); }
+
+  // Recent activity: the activity log for this campaign plus the latest comments on its ads.
+  function sayActivity(a) {
+    var d = a.detail || {}, who = person(a.actor);
+    switch (a.action) {
+      case 'copy_updated': return who + ' edited the copy (' + plural((d.changed || []).length, 'change') + ')';
+      case 'ads_rerendered': return who + ' updated ' + plural(d.count || 0, 'ad') + (d.failed ? ' (' + d.failed + ' failed)' : '');
+      case 'ads_uploaded': return who + ' uploaded ' + plural(d.count || 0, 'ad');
+      case 'campaign_created': return who + ' created the campaign';
+      case 'campaign_updated': return who + ' edited the campaign details';
+      case 'campaign_archived': return who + ' archived the campaign';
+      case 'campaign_restored': return who + ' restored the campaign';
+      case 'placement_created': return who + ' added the placement “' + (d.name || '') + '”';
+      case 'placement_deleted': return who + ' removed the placement “' + (d.name || '') + '”';
+      case 'file_uploaded': return who + ' added the file “' + (d.name || '') + '”';
+      case 'file_deleted': return who + ' removed the file “' + (d.name || '') + '”';
+      default: return who + ' ' + String(a.action).replace(/_/g, ' ');
+    }
+  }
+  function activityPanel() {
+    var items = (D.activity || []).map(function (a) { return { at: a.created_at, text: sayActivity(a) }; })
+      .concat((D.comments || []).map(function (c) {
+        return { at: c.created_at, text: person(c.author_email) + (c.type === 'content' ? ' suggested a change on ' : ' commented on ') + (c.ad_title || 'an ad'), quote: c.body, ad: c.ad_id };
+      }))
+      .sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, 8);
+    return h('section', { class: 'panel ov-activity', 'aria-labelledby': 'ov-act-h' }, [
+      h('h3', { id: 'ov-act-h', text: 'Recent activity' }),
+      items.length ? h('ul', { class: 'fb-list' }, items.map(function (i) {
+        return h('li', {}, [h('div', { class: 'by' }, [h('b', { text: i.text }), '· ' + ago(i.at),
+          i.ad && byId(i.ad) ? h('button', { type: 'button', class: 'linkbtn', style: 'margin-left:auto', text: 'Open ad', onclick: function () { openDetail(i.ad); } }) : null]),
+          i.quote ? h('p', { text: '“' + i.quote + '”' }) : null]);
+      })) : h('p', { class: 'hint', text: 'Nothing yet. Uploads, copy edits and comments show up here.' }),
+    ]);
   }
 
   // ---------------------------------------------------------------- filtering
@@ -272,7 +390,8 @@
       return true;
     });
   }
-  function setF(k, v) { f[k] = v; save('filters2', f); renderToolbar(); renderGrid(); }
+  function saveF() { if (D) save('filters:' + D.set.id, f); }
+  function setF(k, v) { f[k] = v; saveF(); renderToolbar(); renderGrid(); }
   function words(s) { return String(s || '').toLowerCase(); }
   function matches(c, q) {
     if (!q) return true;
@@ -305,18 +424,19 @@
     var d0 = defaults();
     var any = f.show !== 'all' || f.sizes.length || f.headline !== 'all' || f.status !== d0.status || f.q;
     var search = h('input', { class: 'input tb-search', type: 'search', placeholder: 'Search ads…', value: f.q || '', 'aria-label': 'Search ads' });
-    search.addEventListener('input', function () { clearTimeout(search._t); search._t = setTimeout(function () { f.q = search.value.trim(); save('filters2', f); renderGrid(); }, 150); });
+    search.addEventListener('input', function () { clearTimeout(search._t); search._t = setTimeout(function () { f.q = search.value.trim(); saveF(); renderGrid(); }, 150); });
     var views = h('div', { class: 'seg', role: 'group', 'aria-label': 'View' }, [['grid', 'Grid'], ['matrix', 'Matrix']].map(function (v) {
       return h('button', { type: 'button', 'aria-pressed': String(f.view === v[0]), text: v[1], onclick: function () { setF('view', v[0]); } });
     }));
     var inReview = M.ads.filter(function (a) { return a.status === 'in_review'; }).length;
     bar.appendChild(h('div', { class: 'tb-top' }, [search, views,
       h('button', { type: 'button', class: 'btn line sm', html: ICON.dl + ' Download kit', onclick: kitForm }),
-      isEditor() && inReview ? h('button', { type: 'button', class: 'btn forest sm', text: 'Review (' + inReview + ')', title: 'Step through ads waiting for review', onclick: reviewQueue }) : null]));
+      isEditor() && inReview ? h('button', { type: 'button', class: 'btn forest sm', text: 'Review (' + inReview + ')', title: 'Step through ads waiting for review', onclick: reviewQueue }) : null,
+      canChange() ? h('button', { type: 'button', class: 'btn line sm', 'data-upload': '', onclick: uploadForm }, [svg('up'), 'Upload ads']) : null]));
     if (f.view !== 'matrix') bar.appendChild(show);
     bar.appendChild(sizes);
     bar.appendChild(h('div', { class: 'fgroup' }, [hs, st, f.view !== 'matrix' ? grp : null, any ? h('button', { type: 'button', class: 'linkbtn', text: 'Clear filters', onclick: function () {
-      var keep = { group: f.group, view: f.view, matrix: f.matrix }; f = Object.assign(defaults(), keep); save('filters2', f); renderToolbar(); renderGrid(); } }) : null]));
+      var keep = { group: f.group, view: f.view, matrix: f.matrix }; f = Object.assign(defaults(), keep); saveF(); renderToolbar(); renderGrid(); } }) : null]));
   }
 
   // ---------------------------------------------------------------- grid
@@ -325,8 +445,8 @@
     if (x.up) badges.push(h('span', { class: 'pill up', title: 'Approved by ' + x.up, }, [svg('check'), String(x.up)]));
     if (x.down) badges.push(h('span', { class: 'pill down', title: x.down + ' asked for changes', }, [svg('pen'), String(x.down)]));
     if (x.comments) badges.push(h('span', { class: 'pill', title: x.comments + ' comments', }, [svg('chat'), String(x.comments)]));
-    if (x.campaigns.length) badges.push(h('span', { class: 'pill live', text: 'In ' + x.campaigns.length + ' campaign' + (x.campaigns.length > 1 ? 's' : '') }));
-    if (c.meta && c.meta.overrides) badges.push(h('span', { class: 'pill', title: 'This ad has its own text, different from the rest of the set', text: 'Own copy' }));
+    if (x.campaigns.length) badges.push(h('span', { class: 'pill live', text: 'In ' + plural(x.campaigns.length, 'placement') }));
+    if (c.meta && c.meta.overrides) badges.push(h('span', { class: 'pill', title: 'This ad has its own text, different from the rest of the campaign', text: 'Own copy' }));
     if (updating(c)) badges.unshift(h('span', { class: 'pill updating', text: 'Updating…' }));
     var w = Math.min(c.w, 728), scale = w / c.w;
     var frame = h('button', { type: 'button', class: 'frame' + (c.kind === 'motion' ? ' is-motion' : ''), 'aria-label': 'Open ' + label(c), onclick: function () { openDetail(c.id); } },
@@ -353,8 +473,9 @@
     var grid = $('[data-grid]');
     grid.innerHTML = '';
     if (!M.ads.length) {
-      grid.appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'No ads in this set yet' }), h('p', { text: 'Upload JPEG, GIF, PNG or WebP files to start.' }),
-        h('button', { type: 'button', class: 'btn forest', style: 'margin-top:14px', text: 'Upload ads', onclick: uploadForm })]));
+      grid.appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'No ads in this campaign yet' }),
+        h('p', { text: canChange() ? 'Upload JPEG, GIF, PNG or WebP files to start.' : 'Editors upload a campaign’s ads. They’ll appear here.' }),
+        canChange() ? h('button', { type: 'button', class: 'btn forest', style: 'margin-top:14px', onclick: uploadForm }, [svg('up'), 'Upload ads']) : null]));
       return;
     }
     var list = visible();
@@ -419,9 +540,10 @@
     bar.hidden = picked.size === 0 || tab !== 'ads';
     if (!picked.size) return;
     var list = M.ads.filter(function (c) { return picked.has(c.id); });
-    var sel = h('select', { class: 'input', 'aria-label': 'Add selected ads to a campaign' },
-      [h('option', { value: '', text: 'Add to campaign…' })].concat(D.campaigns.map(function (c) { return h('option', { value: c.id, text: c.name }); }), [h('option', { value: 'new', text: '+ New campaign' })]));
-    sel.addEventListener('change', function () {
+    // Placements are optional: the menu only shows once a campaign has some.
+    var sel = canChange() && placementsUsed() ? h('select', { class: 'input', 'aria-label': 'Add selected ads to a placement' },
+      [h('option', { value: '', text: 'Add to placement…' })].concat(D.campaigns.map(function (c) { return h('option', { value: c.id, text: c.name }); }), [h('option', { value: 'new', text: '+ New placement' })])) : null;
+    if (sel) sel.addEventListener('change', function () {
       if (sel.value === 'new') return campaignForm(null, Array.from(picked));
       if (sel.value) addToCampaign(parseInt(sel.value, 10), Array.from(picked)).then(function () { picked.clear(); renderGrid(); renderSelbar(); });
     });
@@ -435,13 +557,13 @@
     [h('span', {}, [h('b', { text: String(picked.size) }), ' selected']),
       h('button', { type: 'button', class: 'btn lime sm', html: ICON.dl + ' Download .zip', onclick: function () { downloadZip(list, M.set.id + '-' + list.length + '-ads.zip'); } }),
       isEditor() ? h('button', { type: 'button', class: 'btn forest sm', onclick: function () { bulkStatus(list, 'approved'); } }, [svg('check'), 'Approve']) : null,
-      isEditor() ? sel : null, isEditor() ? st : null,
+      sel, isEditor() ? st : null,
       h('button', { type: 'button', class: 'linkbtn', text: 'Clear', onclick: function () { picked.clear(); renderGrid(); renderSelbar(); } }),
     ].forEach(function (k) { if (k) bar.appendChild(k); });
   }
 
   function bulkStatus(list, v) {
-    return api('ads', { method: 'PATCH', body: { ids: list.map(function (c) { return c.id; }), status: v } })
+    return api('ads', { method: 'PATCH', body: { ids: list.map(function (c) { return c.id; }), status: v, set_id: M.set.id } })
       .then(function () { toast(list.length + ' ad' + (list.length > 1 ? 's' : '') + ' marked ' + ASTATUS[v].toLowerCase()); picked.clear(); return refresh(); })
       .catch(function (e) { toast(e.message); });
   }
@@ -601,6 +723,10 @@
       h('label', {}, ['Until', end]),
       h('div', { class: 'full', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, [saveBtn,
         h('span', { style: 'font-size:12.5px;color:var(--yondr-moss)', text: 'Archived ads are hidden from the library but kept.' }),
+        canChange() ? (D.set.cover_ad_id === c.id ? h('span', { class: 'pill', text: 'Campaign cover' })
+          : h('button', { type: 'button', class: 'linkbtn', text: 'Use as the campaign’s cover', title: 'Show this ad on the campaign’s card and overview', onclick: function () {
+            api('sets/' + encodeURIComponent(M.set.id), { method: 'PATCH', body: { cover_ad_id: c.id } }).then(function () { toast('This ad is now the campaign’s cover'); return refresh(); }).catch(function (er) { toast(er.message); });
+          } })) : null,
         me && (c.uploadedBy === me || isAdmin()) ? h('button', { type: 'button', class: 'linkbtn danger', style: 'margin-left:auto', text: 'Delete ad', onclick: function () {
           if (!confirm('Delete this ad for everyone? Its file, reviews and comments are removed. To keep it, archive it instead.')) return;
           api('ads/' + c.id, { method: 'DELETE' }).then(function () { dlg.close(); toast('Ad deleted'); return refresh(); }).catch(function (er) { toast(er.message); });
@@ -617,7 +743,7 @@
       ]),
       !isEditor() && c.status !== 'approved' ? h('p', { class: 'notice', style: 'margin:0', text: 'Not approved yet. It may still change, so check with an editor before using it in a campaign.' }) : null,
       updating(c) ? h('p', { class: 'notice', style: 'margin:0', text: 'This ad is being updated. The new version appears when the update finishes.' }) : null,
-      c.meta && c.meta.overrides ? h('p', { class: 'notice', style: 'margin:0', text: 'This ad has its own text, different from the rest of the set' + (isEditor() ? '. Edit text to change it or go back to the shared copy.' : '.') }) : null,
+      c.meta && c.meta.overrides ? h('p', { class: 'notice', style: 'margin:0', text: 'This ad has its own text, different from the rest of the campaign' + (isEditor() ? '. Edit text to change it or go back to the shared copy.' : '.') }) : null,
       h('section', {}, [h('h3', { text: 'Details' }), h('dl', { class: 'specs' }, specs.reduce(function (a, s) { return a.concat([h('dt', { text: s[0] }), h('dd', { text: s[1] })]); }, []))]),
       isEditor() ? h('section', {}, [h('h3', { text: 'Status & dates' }), edit])
         : h('section', {}, [h('h3', { text: 'Status' }), h('div', { class: 'sub' }, [statusPill(c.status), c.start || c.end ? ' Runs ' + dates(c.start, c.end) : null])]),
@@ -638,20 +764,21 @@
     dlg.appendChild(h('div', { class: 'sheet-body' }, [h('div', { class: 'detail' }, [
       h('div', { class: 'stagebox' }, [h('div', { class: 'canvas' }, [img]), h('div', { class: 'tools' }, tools)]), side])]));
   }
+  // Placements this ad is in. Optional: only shown once the campaign logs placements (or the ad is in one).
   function usesSection(c) {
+    if (!placementsUsed() && !c.stats.campaigns.length) return null;
     var used = c.stats.campaigns.map(campaign).filter(Boolean);
     var avail = D.campaigns.filter(function (k) { return c.stats.campaigns.indexOf(k.id) < 0; });
-    var sel = h('select', { class: 'input', 'aria-label': 'Campaign to add this ad to' },
-      [h('option', { value: '', text: avail.length ? 'Choose a campaign…' : 'No other campaigns yet' })].concat(avail.map(function (k) { return h('option', { value: k.id, text: k.name }); })));
+    var sel = h('select', { class: 'input', 'aria-label': 'Placement to add this ad to' },
+      [h('option', { value: '', text: avail.length ? 'Choose a placement…' : 'No other placements' })].concat(avail.map(function (k) { return h('option', { value: k.id, text: k.name }); })));
     return h('section', {}, [
-      h('h3', { text: 'Campaigns' }),
+      h('h3', { text: 'Placements' }),
       used.length ? h('ul', { class: 'uses' }, used.map(function (k) {
         return h('li', {}, [h('span', { class: 'pill ' + k.status, text: CSTATUS[k.status] }), h('span', { class: 'name', text: k.name }),
-          !isEditor() ? null : h('button', { type: 'button', class: 'iconbtn', title: 'Remove from campaign', 'aria-label': 'Remove from ' + k.name, html: ICON.x, onclick: function () { removeFromCampaign(k.id, [c.id]); } })]);
-      })) : h('p', { style: 'margin:0;font-size:14px;color:var(--yondr-moss)', text: 'Not used in a campaign yet.' }),
-      !isEditor() ? null : h('div', { class: 'addrow', style: 'margin-top:10px' }, [sel,
-        h('button', { type: 'button', class: 'btn forest sm', text: 'Add', onclick: function () { if (sel.value) addToCampaign(parseInt(sel.value, 10), [c.id]); } }),
-        h('button', { type: 'button', class: 'btn line sm', onclick: function () { campaignForm(null, [c.id]); } }, [svg('plus'), 'New campaign'])]),
+          !canChange() ? null : h('button', { type: 'button', class: 'iconbtn', title: 'Remove from placement', 'aria-label': 'Remove from ' + k.name, html: ICON.x, onclick: function () { removeFromCampaign(k.id, [c.id]); } })]);
+      })) : h('p', { style: 'margin:0;font-size:14px;color:var(--yondr-moss)', text: 'Not in a placement yet.' }),
+      !canChange() || !avail.length ? null : h('div', { class: 'addrow', style: 'margin-top:10px' }, [sel,
+        h('button', { type: 'button', class: 'btn forest sm', text: 'Add', onclick: function () { if (sel.value) addToCampaign(parseInt(sel.value, 10), [c.id]); } })]),
     ]);
   }
   // Viewers can't edit, so "Suggest a change" jumps to a copy comment on this ad.
@@ -712,26 +839,37 @@
 
   // ---------------------------------------------------------------- data
   function refresh() {
-    return api('sets/' + encodeURIComponent(M ? M.set.id : D.set.id)).then(function (r) { D = r; me = r.me.email; M = model(D); rerender(); });
+    if (!D) return Promise.resolve();
+    return api('sets/' + encodeURIComponent(D.set.id)).then(function (r) {
+      if (!D || r.set.id !== D.set.id) return;
+      D = r; sets = r.sets; me = r.me.email; M = model(D);
+      if (HOME) HOME.stale = true;   // the Campaigns page's counts changed
+      rerender();
+    });
   }
   function rerender() {
-    renderHero(); renderToolbar(); renderGrid(); renderSelbar();
-    if (tab === 'campaigns') renderCampaigns();
+    renderCampHeader(); renderTabs();
+    if (tab === 'overview') renderOverview();
+    if (tab === 'ads') { renderToolbar(); renderGrid(); adsDirty = false; } else adsDirty = true;
+    renderSelbar();
+    if (tab === 'placements') renderPlacements();
     if (tab === 'copy') renderCopy();
+    if (tab === 'files') renderFiles();
     if (tab === 'edit' && window.YondrEditor) window.YondrEditor.render($('[data-panel="edit"]'), editorApi());
     var dlg = $('[data-detail]');
     if (dlg.open && detailId && byId(detailId)) { renderDetail(byId(detailId)); loadComments(byId(detailId)); }
   }
+  function placementPath(id) { return 'sets/' + encodeURIComponent(M.set.id) + '/placements/' + id; }
   function addToCampaign(id, ids) {
-    return api('campaigns/' + id + '/ads', { method: 'POST', body: { add: ids } }).then(function () {
-      toast('Added ' + ids.length + ' ad' + (ids.length > 1 ? 's' : '') + ' to ' + (campaign(id) || {}).name); return refresh();
+    return api(placementPath(id) + '/ads', { method: 'POST', body: { add: ids } }).then(function () {
+      toast('Added ' + plural(ids.length, 'ad') + ' to ' + (campaign(id) || {}).name); return refresh();
     }).catch(function (e) { toast(e.message); });
   }
   function removeFromCampaign(id, ids) {
-    return api('campaigns/' + id + '/ads', { method: 'POST', body: { remove: ids } }).then(function () { toast('Removed'); return refresh(); }).catch(function (e) { toast(e.message); });
+    return api(placementPath(id) + '/ads', { method: 'POST', body: { remove: ids } }).then(function () { toast('Removed'); return refresh(); }).catch(function (e) { toast(e.message); });
   }
 
-  // ---------------------------------------------------------------- forms (campaign, upload, new set)
+  // ---------------------------------------------------------------- forms (placement, upload, campaign)
   function sheet(titleText, body) {
     var dlg = $('[data-form]');
     dlg.innerHTML = '';
@@ -756,6 +894,7 @@
   function field(name, lbl, input, hint) { input.name = name; return h('label', {}, [lbl, input, hint ? h('span', { class: 'hint', text: hint }) : null]); }
   function options(map, cur) { return Object.keys(map).map(function (k) { return h('option', { value: k, selected: k === cur, text: map[k] }); }); }
 
+  // A placement (table `campaigns`): where and when this campaign's ads run.
   function campaignForm(existing, ids) {
     var c = existing || { name: '', channel: 'google-display', status: 'planned', start_date: '', end_date: '', owner_email: me || '', notes: '' };
     var name = h('input', { class: 'input', required: true, maxlength: 120, value: c.name || '', placeholder: 'e.g. Google Display, school leaders, Dec 2026' });
@@ -767,20 +906,21 @@
       ['name', 'channel', 'status', 'start_date', 'end_date', 'owner_email', 'notes'].forEach(function (k) { body[k] = fd.get(k) || ''; });
       if (!existing && withSel && withSel.checked) body.ads = ids;
       errEl.textContent = '';
-      (existing ? api('campaigns/' + existing.id, { method: 'PATCH', body: body }) : api('sets/' + M.set.id + '/campaigns', { method: 'POST', body: body }))
-        .then(function (r) { dlg.close(); toast(existing ? 'Campaign saved' : 'Campaign added'); if (!existing) { openCampaign = r.id; if (body.ads) picked.clear(); } return refresh(); })
+      (existing ? api(placementPath(existing.id), { method: 'PATCH', body: body }) : api('sets/' + encodeURIComponent(M.set.id) + '/placements', { method: 'POST', body: body }))
+        .then(function (r) { dlg.close(); toast(existing ? 'Placement saved' : 'Placement added'); if (!existing) { openPlacement = r.id; if (body.ads) picked.clear(); } return refresh(); })
         .catch(function (er) { errEl.textContent = er.message; });
     } }, [
-      field('name', 'Campaign name', name),
+      field('name', 'Placement name', name),
       h('div', { class: 'two' }, [field('channel', 'Channel', h('select', { class: 'input' }, options(CHANNELS, c.channel))), field('status', 'Status', h('select', { class: 'input' }, options(CSTATUS, c.status)))]),
       h('div', { class: 'two' }, [field('start_date', 'Starts', h('input', { class: 'input', type: 'date', value: c.start_date || '' })), field('end_date', 'Ends', h('input', { class: 'input', type: 'date', value: c.end_date || '' }))]),
       field('owner_email', 'Owner', h('input', { class: 'input', type: 'email', 'data-people': true, autocomplete: 'off', value: c.owner_email || '', placeholder: 'Type a name' })),
       field('notes', 'Notes', h('textarea', { class: 'input', rows: 3, maxlength: 4000, placeholder: 'Audience, budget, placements, results…', text: c.notes || '' })),
       withSel ? h('label', { style: 'flex-direction:row;align-items:center;gap:10px;font-weight:600' }, [withSel, 'Include the ' + ids.length + ' selected ad' + (ids.length > 1 ? 's' : '')]) : null,
       errEl,
-      h('div', { class: 'foot' }, [h('button', { type: 'button', class: 'btn line', text: 'Cancel', onclick: function () { dlg.close(); } }), h('button', { type: 'submit', class: 'btn forest', text: existing ? 'Save campaign' : 'Add campaign' })]),
+      h('div', { class: 'foot' }, [h('button', { type: 'button', class: 'btn line', text: 'Cancel', onclick: function () { dlg.close(); } }), h('button', { type: 'submit', class: 'btn forest', text: existing ? 'Save placement' : 'Add placement' })]),
     ]);
-    var dlg = sheet(existing ? 'Edit campaign' : 'New campaign', form);
+    var dlg = sheet(existing ? 'Edit placement' : 'New placement', form);
+    dlg.querySelector('.sheet-head h2').after(helpLink('placements', 'Placements'));
     name.focus();
   }
 
@@ -825,12 +965,13 @@
           var poster = item.file.type === 'image/gif' ? needEditor().then(function () { return window.YondrRender.posterFromFile(item.file); }).catch(function () { return null; }) : Promise.resolve(null);
           return poster.then(function (pb) {
             if (pb) fd.append('poster', new File([pb], 'poster.jpg', { type: 'image/jpeg' }));
-            return api('sets/' + M.set.id + '/ads', { method: 'POST', body: fd });
+            return api('sets/' + encodeURIComponent(M.set.id) + '/ads', { method: 'POST', body: fd });
           }).then(function () { done++; item.row.style.opacity = '.45'; });
         });
       }, Promise.resolve()).then(function () {
-        api('sets/' + M.set.id + '/rerendered', { method: 'POST', body: { kind: 'upload', count: done } }).catch(function () {});
-        dlg.close(); toast('Uploaded ' + done + ' ad' + (done > 1 ? 's' : '') + '. Reviewers have been told.'); f.status = 'active'; save('filters2', f); return refresh();
+        api('sets/' + encodeURIComponent(M.set.id) + '/rerendered', { method: 'POST', body: { kind: 'upload', count: done } }).catch(function () {});
+        dlg.close(); toast('Uploaded ' + plural(done, 'ad') + ' to ' + M.set.name + '. Reviewers have been told.'); f.status = 'active'; saveF();
+        return refresh().then(function () { if (tab !== 'ads') setTab('ads'); });
       })
         .catch(function (er) { errEl.textContent = er.message + (done ? ' (' + done + ' uploaded before this.)' : ''); go.disabled = false; go.textContent = 'Upload'; });
     } }, [
@@ -838,7 +979,7 @@
       field('headline', 'Headline the ads show', h('input', { class: 'input', maxlength: 200, placeholder: 'Optional' })),
       h('div', { class: 'two' }, [h('label', {}, ['Type', variant]), field('status', 'Status', h('select', { class: 'input' }, options(ASTATUS, 'in_review')))]),
       h('div', { class: 'two' }, [field('campaign_start', 'Runs from', h('input', { class: 'input', type: 'date' })), field('campaign_end', 'Until', h('input', { class: 'input', type: 'date' }))]),
-      h('p', { class: 'hint', style: 'margin:0;font-size:13px;color:var(--yondr-moss)', text: 'Ads go into “' + M.set.name + '”. Size and animation are read from each file.' }),
+      h('p', { class: 'hint', style: 'margin:0;font-size:13px;color:var(--yondr-moss)', text: 'Ads go into the campaign “' + M.set.name + '”. Size and animation are read from each file.' }),
       errEl,
       h('div', { class: 'foot' }, [h('button', { type: 'button', class: 'btn line', text: 'Cancel', onclick: function () { dlg.close(); } }), go]),
     ]);
@@ -846,44 +987,100 @@
     dlg.querySelector('.sheet-head h2').after(helpLink('upload', 'Uploading ads'));
   }
 
-  function setForm() {
-    var name = h('input', { class: 'input', required: true, maxlength: 120, placeholder: 'e.g. Back to school 2027' });
+  // New campaign / Edit campaign (editors; the API checks). The address (slug) follows the name until you change it,
+  // and is fixed once the campaign exists: its ads and files are stored under it.
+  function slugify(t) { return String(t || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, ''); }
+  function campaignSetForm(existing) {
+    var c = existing || { name: '', summary: '', status: 'active', start_date: '', end_date: '', owner_email: me || '', study_url: '', release_url: '' };
+    var name = h('input', { class: 'input', required: true, maxlength: 120, value: c.name || '', placeholder: 'e.g. Back to school 2027', autocomplete: 'off' });
+    var slugTouched = !!existing;
+    var slugIn = h('input', { class: 'input', maxlength: 60, value: existing ? existing.id : '', 'aria-describedby': 'cf-slug-hint', autocomplete: 'off',
+      spellcheck: 'false', disabled: !!existing, 'aria-label': 'Address' });
+    name.addEventListener('input', function () { if (!slugTouched) slugIn.value = slugify(name.value); });
+    slugIn.addEventListener('input', function () { slugTouched = true; var v = slugIn.value.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-'); if (slugIn.value !== v) slugIn.value = v; });
+    var status = h('select', { class: 'input' }, ['planned', 'active', 'ended'].concat(existing && existing.status === 'archived' ? ['archived'] : []).map(function (k) {
+      return h('option', { value: k, selected: k === (c.status || 'active'), text: SSTATUS[k] });
+    }));
     var errEl = h('p', { class: 'err', role: 'alert' });
-    var form = h('form', { class: 'form', style: 'padding:20px', onsubmit: function (e) {
+    var submit = h('button', { type: 'submit', class: 'btn forest', text: existing ? 'Save changes' : 'Create campaign' });
+    var form = h('form', { class: 'form', style: 'padding:20px', novalidate: true, onsubmit: function (e) {
       e.preventDefault();
       var fd = new FormData(form), body = {};
-      ['name', 'summary'].forEach(function (k) { body[k] = fd.get(k) || ''; });
-      api('sets', { method: 'POST', body: body }).then(function (r) { dlg.close(); toast('Ad set added'); return boot(r.id); }).catch(function (er) { errEl.textContent = er.message; });
+      ['name', 'summary', 'status', 'start_date', 'end_date', 'owner_email', 'study_url', 'release_url'].forEach(function (k) { body[k] = String(fd.get(k) || '').trim(); });
+      errEl.textContent = '';
+      if (!body.name) { errEl.textContent = 'Give the campaign a name.'; name.focus(); return; }
+      if (!existing) {
+        body.id = slugIn.value.trim();
+        if (body.id && !/^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])$/.test(body.id)) { errEl.textContent = 'The address can use lowercase letters, numbers and hyphens (2 to 60), and can’t start or end with a hyphen.'; slugIn.focus(); return; }
+      }
+      if (body.start_date && body.end_date && body.end_date < body.start_date) { errEl.textContent = 'The end date is before the start date.'; return; }
+      submit.disabled = true;
+      (existing ? api('sets/' + encodeURIComponent(existing.id), { method: 'PATCH', body: body }) : api('sets', { method: 'POST', body: body }))
+        .then(function (r) {
+          dlg.close();
+          if (HOME) HOME.stale = true;
+          if (existing) { toast('Campaign saved'); return refresh(); }
+          toast('Campaign created. Upload its ads next.');
+          return navigate(campUrl(r.id, 'overview'));
+        })
+        .catch(function (er) { errEl.textContent = er.message; })
+        .then(function () { submit.disabled = false; });
     } }, [
-      field('name', 'Name', name),
-      field('summary', 'What the ads are for', h('textarea', { class: 'input', rows: 2, maxlength: 1000 })),
+      field('name', 'Campaign name', name),
+      h('label', {}, ['Address', h('span', { class: 'slug' }, [h('span', { class: 'slug-pre', 'aria-hidden': 'true', text: '/c/' }), slugIn]),
+        h('span', { class: 'hint', id: 'cf-slug-hint', text: existing ? 'The address can’t change: the campaign’s ads and files are stored under it.' : 'Made from the name. You can change it now, but not later.' })]),
+      field('summary', 'Summary', h('textarea', { class: 'input', rows: 2, maxlength: 1000, placeholder: 'One or two sentences: what the ads are for.', text: c.summary || '' }), 'Shown on the campaign’s card and overview.'),
+      h('div', { class: 'two' }, [field('status', 'Status', status), field('owner_email', 'Owner', h('input', { class: 'input', type: 'email', 'data-people': true, autocomplete: 'off', value: c.owner_email || '', placeholder: 'Type a name' }))]),
+      h('div', { class: 'two' }, [field('start_date', 'Starts', h('input', { class: 'input', type: 'date', value: c.start_date || '' })), field('end_date', 'Ends', h('input', { class: 'input', type: 'date', value: c.end_date || '' }))]),
+      h('fieldset', { class: 'cf-links' }, [h('legend', { text: 'Reference links (optional)' }),
+        field('study_url', 'Main reference, e.g. the study or brief', h('input', { class: 'input', type: 'url', inputmode: 'url', placeholder: 'https://', value: c.study_url || '' })),
+        field('release_url', 'Second reference, e.g. the press release', h('input', { class: 'input', type: 'url', inputmode: 'url', placeholder: 'https://', value: c.release_url || '' }))]),
       errEl,
-      h('div', { class: 'foot' }, [h('button', { type: 'button', class: 'btn line', text: 'Cancel', onclick: function () { dlg.close(); } }), h('button', { type: 'submit', class: 'btn forest', text: 'Add ad set' })]),
+      h('div', { class: 'foot' }, [
+        existing ? archiveButton(existing, function () { dlg.close(); }) : null,
+        h('span', { class: 'grow' }),
+        h('button', { type: 'button', class: 'btn line', text: 'Cancel', onclick: function () { dlg.close(); } }), submit]),
     ]);
-    var dlg = sheet('New ad set', form);
+    var dlg = sheet(existing ? 'Edit campaign' : 'New campaign', form);
+    dlg.querySelector('.sheet-head h2').after(helpLink(existing ? 'campaign-edit' : 'campaign-new', existing ? 'Editing a campaign' : 'Creating a campaign'));
     name.focus();
   }
+  // Archive (soft: hidden from the Campaigns page, read-only, nothing deleted) or restore.
+  function archiveButton(s, after) {
+    var archived = s.status === 'archived';
+    return h('button', { type: 'button', class: 'linkbtn' + (archived ? '' : ' danger'), onclick: function () {
+      if (!archived && !confirm('Archive “' + s.name + '”?\n\nIt moves to Archived on the Campaigns page and becomes read-only. Nothing is deleted, and you can restore it any time.')) return;
+      var today = new Date().toISOString().slice(0, 10);
+      var back = s.end_date && s.end_date < today ? 'ended' : 'active';
+      api('sets/' + encodeURIComponent(s.id), { method: 'PATCH', body: { status: archived ? back : 'archived' } }).then(function () {
+        if (after) after();
+        if (HOME) HOME.stale = true;
+        toast(archived ? 'Campaign restored' : 'Campaign archived. Find it under Archived on the Campaigns page.');
+        return refresh();
+      }).catch(function (e) { toast(e.message); });
+    } }, [svg('archive'), archived ? 'Restore campaign' : 'Archive campaign']);
+  }
 
-  // ---------------------------------------------------------------- campaigns tab
-  function renderCampaigns() {
-    var p = $('[data-panel="campaigns"]');
+  // ---------------------------------------------------------------- placements tab (optional: where and when the ads run)
+  function renderPlacements() {
+    var p = $('[data-panel="placements"]');
     p.innerHTML = '';
     p.appendChild(h('div', { class: 'camp-head' }, [
-      h('h2', { text: 'Campaigns' }), helpLink('campaigns', 'Campaigns'),
-      h('a', { class: 'btn line sm', href: '/api/sets/' + M.set.id + '/campaigns.csv', text: 'Export CSV' }),
-      isEditor() ? h('button', { type: 'button', class: 'btn forest sm', onclick: function () { campaignForm(null, Array.from(picked)); } }, [svg('plus'), 'New campaign']) : null,
-      h('p', { text: 'Log every campaign these ads run in: channel, dates, owner and which ads it uses.' }),
+      h('h2', { text: 'Placements' }), helpLink('placements', 'Placements'),
+      D.campaigns.length ? h('a', { class: 'btn line sm', href: '/api/sets/' + encodeURIComponent(M.set.id) + '/placements.csv', download: '', text: 'Export CSV' }) : null,
+      canChange() && D.campaigns.length ? h('button', { type: 'button', class: 'btn forest sm', onclick: function () { campaignForm(null, Array.from(picked)); } }, [svg('plus'), 'New placement']) : null,
+      h('p', { text: 'Optional. If it helps your team, log where and when this campaign’s ads run: channel, dates, owner and which ads each placement uses.' }),
     ]));
     if (!D.campaigns.length) {
-      p.appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'No campaigns yet' }),
-        h('p', { text: 'Add the first one, then pick its ads: select ads on the Ads tab and choose “Add to campaign”.' }),
-        isEditor() ? h('button', { type: 'button', class: 'btn forest', style: 'margin-top:14px', onclick: function () { campaignForm(null, Array.from(picked)); } }, [svg('plus'), 'New campaign']) : null]));
+      p.appendChild(h('div', { class: 'empty quiet' }, [h('h3', { text: 'No placements logged' }),
+        h('p', { text: canChange() ? 'Nothing to do here unless you want to track where the ads run.' : 'Nobody has logged where these ads run.' }),
+        canChange() ? h('button', { type: 'button', class: 'btn line', style: 'margin-top:14px', onclick: function () { campaignForm(null, Array.from(picked)); } }, [svg('plus'), 'Add a placement']) : null]));
       return;
     }
     var wrap = h('div', { class: 'camps' });
     D.campaigns.forEach(function (k) {
       var ads = M.ads.filter(function (c) { return c.stats.campaigns.indexOf(k.id) >= 0; });
-      var det = h('details', { class: 'camp', open: openCampaign === k.id, ontoggle: function () { if (det.open) openCampaign = k.id; } }, [
+      var det = h('details', { class: 'camp', open: openPlacement === k.id, ontoggle: function () { if (det.open) openPlacement = k.id; } }, [
         h('summary', {}, [
           h('div', {}, [h('p', { class: 'cname', text: k.name }), h('div', { class: 'cmeta' }, [h('span', { class: 'pill ' + k.status, text: CSTATUS[k.status] }),
             h('span', { text: CHANNELS[k.channel] || k.channel }), dates(k.start_date, k.end_date) ? h('span', { text: dates(k.start_date, k.end_date) }) : null,
@@ -892,16 +1089,16 @@
         ]),
         h('div', { class: 'camp-body' }, [
           h('div', { style: 'display:flex;flex-wrap:wrap;gap:10px;align-items:center' }, [
-            !isEditor() ? null : h('button', { type: 'button', class: 'btn forest sm', onclick: function () { setTab('ads'); toast('Select ads, then choose “' + k.name + '” in the bar below'); } }, [svg('plus'), 'Add ads']),
+            !canChange() ? null : h('button', { type: 'button', class: 'btn forest sm', onclick: function () { setTab('ads'); toast('Select ads, then choose “' + k.name + '” in the bar below'); } }, [svg('plus'), 'Add ads']),
             ads.length ? h('button', { type: 'button', class: 'btn lime sm', html: ICON.dl + ' Download ' + ads.length + ' ads (.zip)', onclick: function () { downloadZip(ads, k.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.zip'); } }) : null,
-            !isEditor() ? null : h('button', { type: 'button', class: 'btn line sm', text: 'Edit details', onclick: function () { campaignForm(k); } }),
-            !isEditor() ? null : h('select', { class: 'input', 'aria-label': 'Campaign status', style: 'min-height:36px;padding:6px 46px 6px 12px', onchange: function (e) {
-              api('campaigns/' + k.id, { method: 'PATCH', body: { status: e.target.value } }).then(function () { toast('Status updated'); return refresh(); }).catch(function (er) { toast(er.message); });
+            !canChange() ? null : h('button', { type: 'button', class: 'btn line sm', text: 'Edit details', onclick: function () { campaignForm(k); } }),
+            !canChange() ? null : h('select', { class: 'input', 'aria-label': 'Placement status', style: 'min-height:36px;padding:6px 46px 6px 12px', onchange: function (e) {
+              api(placementPath(k.id), { method: 'PATCH', body: { status: e.target.value } }).then(function () { toast('Status updated'); return refresh(); }).catch(function (er) { toast(er.message); });
             } }, Object.keys(CSTATUS).map(function (s) { return h('option', { value: s, selected: s === k.status, text: 'Status: ' + CSTATUS[s] }); })),
             h('span', { style: 'flex:1' }),
-            me && (k.created_by === me || isAdmin()) ? h('button', { type: 'button', class: 'linkbtn danger', text: 'Delete campaign', onclick: function () {
-              if (!confirm('Delete “' + k.name + '”? The ads stay in the library.')) return;
-              api('campaigns/' + k.id, { method: 'DELETE' }).then(function () { toast('Campaign deleted'); return refresh(); }).catch(function (er) { toast(er.message); });
+            isEditor() && me && (k.created_by === me || isAdmin()) ? h('button', { type: 'button', class: 'linkbtn danger', text: 'Delete placement', onclick: function () {
+              if (!confirm('Delete the placement “' + k.name + '”? The ads stay in the campaign.')) return;
+              api(placementPath(k.id), { method: 'DELETE' }).then(function () { toast('Placement deleted'); return refresh(); }).catch(function (er) { toast(er.message); });
             } }) : null,
           ]),
           h('dl', { class: 'specs' }, [h('dt', { text: 'Added' }), h('dd', { text: person(k.created_by) + ', ' + ago(k.created_at) }),
@@ -912,9 +1109,9 @@
               h('span', { text: c.w + '×' + c.h + ' · ' + (VARIANTS[c.variant] || 'Other') }),
               h('div', { class: 'tools' }, [
                 h('button', { type: 'button', class: 'btn line', html: ICON.dl + ' Download', onclick: function () { downloadOne(c); } }),
-                !isEditor() ? null : h('button', { type: 'button', class: 'btn line', text: 'Remove', 'aria-label': 'Remove ' + label(c) + ' from ' + k.name, onclick: function () { removeFromCampaign(k.id, [c.id]); } })]),
+                !canChange() ? null : h('button', { type: 'button', class: 'btn line', text: 'Remove', 'aria-label': 'Remove ' + label(c) + ' from ' + k.name, onclick: function () { removeFromCampaign(k.id, [c.id]); } })]),
             ]);
-          })) : h('p', { style: 'margin:0;color:var(--yondr-moss)', text: 'No ads in this campaign yet. Use “Add ads”.' }),
+          })) : h('p', { style: 'margin:0;color:var(--yondr-moss)', text: 'No ads in this placement yet.' + (canChange() ? ' Use “Add ads”.' : '') }),
         ]),
       ]);
       wrap.appendChild(det);
@@ -945,7 +1142,7 @@
         copy(['HEADLINES (30 characters max)'].concat(heads.map(function (x) { return x.text; }), ['', 'LONG HEADLINE (90 max)', C.longHeadline || '', '', 'DESCRIPTIONS (90 max)'],
           heads.map(function (x) { return x.desc || ''; }), ['', 'CALL TO ACTION', C.cta || '', '', 'SOURCE', C.source || '']).join('\n'), 'All ad copy');
       } }),
-    ]) : h('section', { class: 'panel' }, [h('h2', { text: 'Ad copy' }), h('p', { text: 'No copy has been recorded for this ad set.' })]);
+    ]) : h('section', { class: 'panel' }, [h('h2', { text: 'Ad copy' }), h('p', { text: 'No copy has been recorded for this campaign.' })]);
     var live = M.ads.filter(function (a) { return a.status !== 'archived'; });
     var motion = live.find(function (c) { return c.duration; });
     var rows = [
@@ -960,44 +1157,81 @@
     p.appendChild(h('div', { class: 'copy-grid' }, [copyPanel,
       h('div', { style: 'display:flex;flex-direction:column;gap:24px' }, [
         h('section', { class: 'panel' }, [h('h2', { text: 'Specs' }), h('table', { class: 'spec' }, [h('tbody', {}, rows.map(function (r) { return h('tr', {}, [h('th', { scope: 'row', text: r[0] }), h('td', { text: r[1] })]); }))])]),
-        M.files.length ? h('section', { class: 'panel' }, [h('h2', { text: 'Source images' }), h('p', { text: 'The pouch and photos used in these ads, for other formats.' }),
-          h('div', { class: 'sources' }, M.files.map(function (s) {
-            return h('a', { href: '/files/' + s.r2_key + '?download', download: s.r2_key.split('/').pop() }, [h('img', { src: '/files/' + s.r2_key, alt: s.alt || '', loading: 'lazy', class: /png$/.test(s.content_type) ? 'contain' : null }), h('span', { class: 'src-name' }, [s.name, svg('dl')])]);
-          }))]) : null,
+        M.files.length ? h('section', { class: 'panel' }, [h('h2', { text: 'Source images and files' }),
+          h('p', { text: 'The images used in these ads, and other supporting files, are on the Files tab.' }),
+          h('button', { type: 'button', class: 'btn line sm', onclick: function () { setTab('files'); } }, ['Open Files (' + M.files.length + ')', svg('arrow')])]) : null,
       ]),
     ]));
   }
 
-  // ---------------------------------------------------------------- tabs, routing, boot
-  function setTab(t, fromHash) {
-    tab = t;
-    document.querySelectorAll('[data-tab]').forEach(function (b) { var on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
-    document.querySelectorAll('[data-panel]').forEach(function (p) { p.hidden = p.dataset.panel !== t; });
-    // On narrow screens the tab row scrolls: keep the chosen tab fully in view.
-    var tb = document.querySelector('[data-tab="' + t + '"]'), row = tb && tb.parentNode;
-    if (row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: Math.max(0, tb.offsetLeft - row.offsetLeft - 16), behavior: fromHash ? 'auto' : 'smooth' });
-    renderSelbar();
-    if (t === 'campaigns') renderCampaigns();
-    if (t === 'copy') renderCopy();
-    if (t === 'edit') {
-      var ep = $('[data-panel="edit"]');
-      if (!window.YondrEditor) { ep.innerHTML = ''; ep.appendChild(h('p', { class: 'loading', text: 'Loading the editor…' })); }
-      needEditor().then(function () { if (tab === 'edit') window.YondrEditor.render(ep, editorApi()); }).catch(function (e) { toast(e.message); });
+  // ---------------------------------------------------------------- files tab (supporting files: source images, logos, briefs)
+  function renderFiles() {
+    var p = $('[data-panel="files"]');
+    p.innerHTML = '';
+    p.appendChild(h('div', { class: 'camp-head' }, [h('h2', { text: 'Files' }), helpLink('source-images', 'Files'),
+      canChange() ? h('button', { type: 'button', class: 'btn forest sm', onclick: fileUploadForm }, [svg('up'), 'Add files']) : null,
+      h('p', { text: 'Source images and supporting files for this campaign, for making other formats.' })]));
+    if (!M.files.length) {
+      p.appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'No files yet' }),
+        h('p', { text: canChange() ? 'Add the source images, cut-outs, logos or briefs people need to make other formats (JPEG, PNG, GIF, WebP or PDF).' : 'Source images and briefs for this campaign will appear here.' }),
+        canChange() ? h('button', { type: 'button', class: 'btn forest', style: 'margin-top:14px', onclick: fileUploadForm }, [svg('up'), 'Add files']) : null]));
+      return;
     }
-    if (t === 'people') renderPeople();
-    if (!fromHash) history.replaceState(null, '', t === 'ads' ? location.pathname + location.search : '#' + t);
+    p.appendChild(h('ul', { class: 'files' }, M.files.map(function (x) {
+      var isImg = /^image\//.test(x.content_type), url = '/files/' + x.r2_key, fname = x.r2_key.split('/').pop();
+      return h('li', { class: 'file' }, [
+        h('a', { class: 'file-prev', href: url, target: '_blank', rel: 'noopener', 'aria-label': 'Open ' + x.name + ' in a new tab' },
+          [isImg ? h('img', { src: url, alt: x.alt || '', loading: 'lazy', class: /png$/.test(x.content_type) ? 'contain' : null }) : svg('file')]),
+        h('div', { class: 'file-meta' }, [h('b', { text: x.name }), h('span', { text: (x.content_type.split('/')[1] || '').toUpperCase() + ' · ' + kb(x.bytes) })]),
+        h('div', { class: 'file-tools' }, [
+          h('a', { class: 'btn line sm', href: url + '?download', download: fname, 'aria-label': 'Download ' + x.name }, [svg('dl'), 'Download']),
+          canChange() && (x.uploaded_by === me || isAdmin()) ? h('button', { type: 'button', class: 'linkbtn danger', text: 'Delete', 'aria-label': 'Delete ' + x.name, onclick: function () {
+            if (!confirm('Delete “' + x.name + '” for everyone?')) return;
+            api('sets/' + encodeURIComponent(M.set.id) + '/files/' + encodeURIComponent(x.r2_key), { method: 'DELETE' }).then(function () { toast('File deleted'); return refresh(); }).catch(function (e) { toast(e.message); });
+          } }) : null,
+        ]),
+      ]);
+    })));
   }
-  document.querySelectorAll('[data-tab]').forEach(function (b, i, all) {
-    b.addEventListener('click', function () { setTab(b.dataset.tab); });
-    b.addEventListener('keydown', function (e) {
-      var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-      if (!d) return;
-      var vis = Array.prototype.filter.call(all, function (x) { return !x.hidden; }), j = vis.indexOf(b);
-      var n = vis[(j + d + vis.length) % vis.length]; n.focus(); setTab(n.dataset.tab);
-    });
-  });
+  function fileUploadForm() {
+    var input = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp,application/pdf', multiple: true, class: 'visually-hidden', id: 'sf-files' });
+    var list = h('ul', { class: 'uplist' }), queue = [];
+    var drop = h('label', { class: 'drop', for: 'sf-files' }, [h('b', { text: 'Drop files here or choose files' }), h('span', { text: 'JPEG, PNG, GIF, WebP or PDF, up to 20 MB each.' })]);
+    function add(files) {
+      Array.prototype.forEach.call(files, function (file) {
+        if (!/^(image\/(jpeg|png|gif|webp)|application\/pdf)$/.test(file.type)) { toast(file.name + ' isn’t a JPEG, PNG, GIF, WebP or PDF'); return; }
+        var item = { file: file, name: h('input', { class: 'input', value: file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' '), 'aria-label': 'Name for ' + file.name }) };
+        item.row = h('li', {}, [/^image\//.test(file.type) ? h('img', { src: URL.createObjectURL(file), alt: '' }) : h('span', { class: 'file-ico' }, [svg('file')]),
+          h('div', {}, [item.name, h('span', { class: 'ok', text: kb(file.size) })]),
+          h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Remove ' + file.name, html: ICON.x, onclick: function () { queue.splice(queue.indexOf(item), 1); item.row.remove(); } })]);
+        queue.push(item); list.appendChild(item.row);
+      });
+    }
+    input.addEventListener('change', function () { add(input.files); input.value = ''; });
+    ['dragenter', 'dragover'].forEach(function (t) { drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (t) { drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+    drop.addEventListener('drop', function (e) { add(e.dataTransfer.files); });
+    var errEl = h('p', { class: 'err', role: 'alert' }), go = h('button', { type: 'submit', class: 'btn forest', text: 'Add files' });
+    var form = h('form', { class: 'form', style: 'padding:20px', onsubmit: function (e) {
+      e.preventDefault();
+      if (!queue.length) { errEl.textContent = 'Add at least one file.'; return; }
+      var done = 0; go.disabled = true; errEl.textContent = '';
+      queue.reduce(function (pr, item) {
+        return pr.then(function () {
+          var fd = new FormData(); fd.append('file', item.file); fd.append('name', item.name.value);
+          go.textContent = 'Adding ' + (done + 1) + ' of ' + queue.length + '…';
+          return api('sets/' + encodeURIComponent(M.set.id) + '/files', { method: 'POST', body: fd }).then(function () { done++; item.row.style.opacity = '.45'; });
+        });
+      }, Promise.resolve()).then(function () { dlg.close(); toast('Added ' + plural(done, 'file')); return refresh(); })
+        .catch(function (er) { errEl.textContent = er.message + (done ? ' (' + done + ' added before this.)' : ''); go.disabled = false; go.textContent = 'Add files'; });
+    } }, [input, drop, list,
+      h('p', { class: 'hint', style: 'margin:0;font-size:13px;color:var(--yondr-moss)', text: 'Files go into the campaign “' + M.set.name + '”. Everyone who can open the library can download them.' }),
+      errEl, h('div', { class: 'foot' }, [h('button', { type: 'button', class: 'btn line', text: 'Cancel', onclick: function () { dlg.close(); } }), go])]);
+    var dlg = sheet('Add files', form);
+  }
+
   var detailDlg = $('[data-detail]');
-  detailDlg.addEventListener('close', function () { detailId = null; detailDlg._edit = false; if (/^#ad=/.test(location.hash)) history.replaceState(null, '', tab === 'ads' ? location.pathname + location.search : '#' + tab); });
+  detailDlg.addEventListener('close', function () { detailId = null; detailDlg._edit = false; if (/^#ad=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); });
   detailDlg.addEventListener('click', function (e) { if (e.target === detailDlg && !detailDlg._busy && !detailDlg._edit) detailDlg.close(); });
   detailDlg.addEventListener('cancel', function (e) {
     if (detailDlg._busy) { e.preventDefault(); toast('Still saving. Use Stop to cancel.'); return; }
@@ -1008,7 +1242,6 @@
     if (!detailDlg.open || detailDlg._edit || /input|textarea|select/i.test(e.target.tagName)) return;
     if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1);
   });
-  $('[data-upload]').addEventListener('click', function () { if (M) uploadForm(); });
   // The header is sticky: publish its height as --top-h so sticky toolbars sit under it and anchors/focus scroll clear of it.
   (function () {
     var top = document.querySelector('header.top');
@@ -1021,58 +1254,459 @@
     menu.addEventListener('beforetoggle', function (e) { if (e.newState === 'open') menu.style.top = Math.round(btn.getBoundingClientRect().bottom + 8) + 'px'; });
   });
 
-  function route() {
-    var m = /^#ad=([a-z0-9-]+)(\/edit)?/.exec(location.hash);
-    if (m) { setTab('ads', true); openDetail(m[1], true, !!m[2]); return; }
-    var t = location.hash.slice(1);
-    if (t === 'campaigns' || t === 'copy' || (t === 'edit' && isEditor()) || (t === 'people' && isAdmin())) setTab(t, true);
+
+  // ---------------------------------------------------------------- campaign tabs
+  function tabAllowed(t) { return TABS.indexOf(t) >= 0 && (t !== 'edit' || canChange()); }
+  function renderTabs() {
+    $('[data-ad-count]').textContent = String(M.ads.filter(function (a) { return a.status !== 'archived'; }).length);
+    $('[data-file-count]').textContent = String(M.files.length);
+    $('[data-tab="edit"]').hidden = !canChange();
   }
-  // Links pasted into an open tab (#ad=<id>, #ad=<id>/edit, #campaigns…) work without a reload.
-  window.addEventListener('hashchange', function () { if (M) route(); });
-  function renderPicker(current) {
-    var sel = $('[data-set-picker]');
-    sel.innerHTML = '';
-    sets.forEach(function (s) { sel.appendChild(h('option', { value: s.id, selected: s.id === current, text: s.name + ' (' + s.ad_count + ')' })); });
-    if (isEditor()) sel.appendChild(h('option', { value: '__new', text: '+ New ad set…' }));
-    sel.hidden = false;
-    sel.onchange = function () { if (sel.value === '__new') { sel.value = current; setForm(); } else boot(sel.value); };
+  // fromRoute: the address already says this tab (page load, back/forward); otherwise it's added to the history.
+  function setTab(t, fromRoute) {
+    if (!D) return;
+    if (!tabAllowed(t)) t = 'overview';
+    tab = t;
+    save('tab:' + D.set.id, t);
+    document.querySelectorAll('[data-tab]').forEach(function (b) { var on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+    document.querySelectorAll('[data-view="campaign"] [data-panel]').forEach(function (p) { p.hidden = p.dataset.panel !== t; });
+    // On narrow screens the tab row scrolls: keep the chosen tab fully in view.
+    var tb = document.querySelector('[data-tab="' + t + '"]'), row = tb && tb.parentNode;
+    if (row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: Math.max(0, tb.offsetLeft - row.offsetLeft - 16), behavior: fromRoute || reduced() ? 'auto' : 'smooth' });
+    renderSelbar();
+    if (t === 'overview') renderOverview();
+    if (t === 'ads' && adsDirty) { renderToolbar(); renderGrid(); adsDirty = false; }
+    if (t === 'placements') renderPlacements();
+    if (t === 'copy') renderCopy();
+    if (t === 'files') renderFiles();
+    if (t === 'edit') {
+      var ep = $('[data-panel="edit"]');
+      if (!window.YondrEditor) { ep.innerHTML = ''; ep.appendChild(h('p', { class: 'loading', text: 'Loading the editor…' })); }
+      needEditor().then(function () { if (tab === 'edit') window.YondrEditor.render(ep, editorApi()); }).catch(function (e) { toast(e.message); });
+    }
+    document.title = TAB_NAMES[t] + ' · ' + D.set.name + ' · Ad library · Yondr';
+    var u = campUrl(D.set.id, t);
+    if (location.pathname !== u) {
+      if (fromRoute) history.replaceState(null, '', u + location.search + location.hash);
+      else history.pushState(null, '', u);
+    }
+    // Below the sticky tabs, the panel starts where the tabs are (not mid-page from the last tab).
+    var bar = $('[data-ctabs-bar]');
+    if (!fromRoute && bar && bar.classList.contains('stuck')) window.scrollTo({ top: bar.offsetTop - topH() + 1 });
   }
-  // One request to start: the remembered set (with the sets list and who you are). Falls back to the first set.
-  function boot(want) {
-    var q = new URLSearchParams(location.search).get('set');
-    var id = want || q || load('set', null);
-    var first = id ? api('sets/' + encodeURIComponent(id)).catch(function () { return null; }) : Promise.resolve(null);
-    return first.then(function (d) {
-      if (d) return d;
-      return api('sets').then(function (r) { return r.sets.length ? api('sets/' + encodeURIComponent(r.sets[0].id)) : { empty: true }; });
-    }).then(function (d) {
-      if (d.empty) {
-        $('[data-grid]').innerHTML = '';
-        $('[data-grid]').appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'No ad sets yet' }), h('p', { text: 'Create a set, then upload its ads.' }),
-          h('button', { type: 'button', class: 'btn forest', style: 'margin-top:14px', onclick: setForm }, [svg('plus'), 'New ad set'])]));
+  function reduced() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  function topH() { return parseInt(getComputedStyle(document.documentElement).getPropertyValue('--top-h'), 10) || 76; }
+  document.querySelectorAll('[data-tab]').forEach(function (b, i, all) {
+    b.addEventListener('click', function () { if (tab !== b.dataset.tab) setTab(b.dataset.tab); });
+    // Arrow keys move between tabs (Home/End jump to the ends), as in the ARIA tabs pattern.
+    b.addEventListener('keydown', function (e) {
+      var vis = Array.prototype.filter.call(all, function (x) { return !x.hidden; }), j = vis.indexOf(b), n = null;
+      if (e.key === 'ArrowRight') n = vis[(j + 1) % vis.length];
+      else if (e.key === 'ArrowLeft') n = vis[(j - 1 + vis.length) % vis.length];
+      else if (e.key === 'Home') n = vis[0];
+      else if (e.key === 'End') n = vis[vis.length - 1];
+      if (!n) return;
+      e.preventDefault(); n.focus(); setTab(n.dataset.tab);
+    });
+  });
+  // When the campaign's title scrolls away, the sticky tab row shows the campaign's name: you always know where you are.
+  (function () {
+    var bar = $('[data-ctabs-bar]'), head = $('[data-camp-header]');
+    if (!('IntersectionObserver' in window)) return;
+    new IntersectionObserver(function (e) { bar.classList.toggle('stuck', !e[0].isIntersecting && view === 'campaign'); }, { rootMargin: '-90px 0px 0px 0px' }).observe(head);
+  })();
+
+  // ---------------------------------------------------------------- campaign header: breadcrumb, switcher, title
+  function renderCampHeader() {
+    var s = D.set, el = $('[data-camp-header]');
+    el.innerHTML = '';
+    var sw = h('button', { type: 'button', class: 'crumb-switch', 'data-switch': '', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'switcher',
+      'aria-current': 'page', title: 'Switch campaign', onclick: openSwitcher }, [h('span', { class: 'crumb-name', text: s.name }), h('span', { class: 'visually-hidden', text: ' (switch campaign)' }), svg('chev')]);
+    el.appendChild(h('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' }, [h('ol', {}, [
+      h('li', {}, [h('a', { href: '/', text: 'All campaigns' })]), h('li', {}, [sw])])]));
+    var meta = [campPill(s.status)];
+    if (s.start_date || s.end_date) meta.push(h('span', { text: dates(s.start_date, s.end_date) }));
+    if (s.owner_email) meta.push(h('span', { text: 'Owner: ' + person(s.owner_email) }));
+    el.appendChild(h('div', { class: 'camp-title' }, [
+      h('div', { class: 'camp-title-main' }, [h('h1', { id: 'camp-title', tabindex: '-1', text: s.name }), h('div', { class: 'camp-meta' }, meta)]),
+      isEditor() ? h('div', { class: 'camp-actions' }, [h('button', { type: 'button', class: 'btn line sm', 'data-edit-campaign': '', onclick: function () { campaignSetForm(D.set); } }, [svg('pen'), 'Edit campaign'])]) : null,
+    ]));
+    if (s.status === 'archived') el.appendChild(h('div', { class: 'notice archived', role: 'status' }, [
+      h('span', {}, [h('b', { text: 'Archived' + (s.archived_at ? ' ' + ago(s.archived_at) : '') + '. ' }), 'This campaign is read-only: you can look at and download its ads, but not change them.']),
+      isEditor() ? archiveButton(s) : null]));
+    $('[data-ctabs-name]').textContent = s.name;
+  }
+
+  // The switcher: a searchable list of every campaign (ARIA combobox + listbox). Type to filter, arrows to move,
+  // Enter to open, Esc to close. Keeps you on the same tab in the next campaign.
+  var switcher = document.getElementById('switcher');
+  function openSwitcher() {
+    var btn = $('[data-switch]');
+    var input = h('input', { class: 'input sw-search', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'sw-list', 'aria-autocomplete': 'list',
+      'aria-label': 'Find a campaign', placeholder: 'Find a campaign…', autocomplete: 'off', spellcheck: 'false' });
+    var list = h('ul', { id: 'sw-list', role: 'listbox', 'aria-label': 'Campaigns', class: 'sw-list' });
+    var items = [], active = 0;
+    var order = { active: 0, planned: 1, ended: 2, archived: 3 };
+    function paint() {
+      var q = input.value.trim().toLowerCase();
+      items = sets.slice().sort(function (a, b) { return (order[a.status] || 0) - (order[b.status] || 0); })
+        .filter(function (x) { return !q || x.name.toLowerCase().indexOf(q) >= 0 || x.id.indexOf(q) >= 0; });
+      if (active >= items.length) active = Math.max(0, items.length - 1);
+      list.innerHTML = '';
+      if (!items.length) list.appendChild(h('li', { class: 'sw-empty', role: 'presentation', text: 'No campaign matches “' + input.value.trim() + '”' }));
+      items.forEach(function (x, i) {
+        list.appendChild(h('li', { role: 'option', id: 'sw-' + x.id, 'aria-selected': String(D && x.id === D.set.id), 'data-i': i,
+          onclick: function () { choose(x); }, onmousemove: function () { if (active !== i) { active = i; mark(); } } }, [
+          h('span', { class: 'sw-name', text: x.name }),
+          h('span', { class: 'sw-meta' }, [campPill(x.status), plural(x.ad_count || 0, 'ad')]),
+          D && x.id === D.set.id ? h('span', { class: 'sw-tick', 'aria-hidden': 'true' }, [svg('check')]) : null]));
+      });
+      mark();
+    }
+    function mark() {
+      Array.prototype.forEach.call(list.children, function (li, i) { li.classList.toggle('active', i === active); });
+      var cur = items[active];
+      if (cur) { input.setAttribute('aria-activedescendant', 'sw-' + cur.id); var li = document.getElementById('sw-' + cur.id); if (li) li.scrollIntoView({ block: 'nearest' }); }
+      else input.removeAttribute('aria-activedescendant');
+    }
+    function choose(x) {
+      switcher.hidePopover();
+      if (!D || x.id !== D.set.id) navigate(campUrl(x.id, tab === 'edit' ? 'overview' : tab));
+    }
+    input.addEventListener('input', function () { active = 0; paint(); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); mark(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); }
+      else if (e.key === 'Home' && !input.value) { e.preventDefault(); active = 0; mark(); }
+      else if (e.key === 'End' && !input.value) { e.preventDefault(); active = items.length - 1; mark(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (items[active]) choose(items[active]); }
+      else if (e.key === 'Tab') switcher.hidePopover();
+    });
+    switcher.innerHTML = '';
+    switcher.appendChild(h('p', { class: 'sw-title', text: 'Switch campaign' }));
+    switcher.appendChild(input);
+    switcher.appendChild(list);
+    switcher.appendChild(h('div', { class: 'sw-foot' }, [h('a', { href: '/', class: 'linkbtn' }, [svg('back'), 'All campaigns']),
+      isEditor() ? h('button', { type: 'button', class: 'linkbtn', onclick: function () { switcher.hidePopover(); campaignSetForm(null); } }, [svg('plus'), 'New campaign']) : null]));
+    var r = btn.getBoundingClientRect();
+    switcher.style.left = Math.max(12, Math.min(r.left, window.innerWidth - Math.min(380, window.innerWidth - 24) - 12)) + 'px';
+    switcher.style.top = Math.round(r.bottom + 8) + 'px';
+    active = Math.max(0, sets.findIndex(function (x) { return D && x.id === D.set.id; }));
+    paint();
+    switcher.showPopover();
+    input.focus();
+  }
+  switcher.addEventListener('toggle', function (e) {
+    var btn = $('[data-switch]');
+    if (btn) btn.setAttribute('aria-expanded', String(e.newState === 'open'));
+    if (e.newState === 'closed' && btn && (switcher.contains(document.activeElement) || document.activeElement === document.body)) btn.focus();
+  });
+
+  // ---------------------------------------------------------------- Campaigns page (home)
+  var hf = Object.assign({ status: 'current', q: '' }, load('home', {}));
+  var CARD_ORDER = { active: 0, planned: 1, ended: 2, archived: 3 };
+  function renderHome() {
+    var root = $('[data-view="home"]'), all = HOME.sets;
+    root.innerHTML = '';
+    var archived = all.filter(function (x) { return x.status === 'archived'; }).length;
+    var many = all.length - archived >= 4;
+    if (!many && hf.status !== 'archived') hf.status = 'current';
+    root.appendChild(h('div', { class: 'home-head' }, [
+      h('div', {}, [h('p', { class: 'eyebrow', text: 'Yondr ad library' }), h('h1', { id: 'home-title', tabindex: '-1', text: 'Campaigns' }),
+        h('p', { class: 'lede', text: 'Each campaign holds its ads, their copy and specs, and supporting files. Open one to preview, download and review its ads.' })]),
+      isEditor() ? h('button', { type: 'button', class: 'btn forest', 'data-new-campaign': '', onclick: function () { campaignSetForm(null); } }, [svg('plus'), 'New campaign']) : null,
+    ]));
+    // Continue where you left off (the last campaign you opened, on the tab you were on).
+    var lastId = load('set', null), last = all.find(function (x) { return x.id === lastId && x.status !== 'archived'; });
+    if (last) {
+      var lastTab = load('tab:' + last.id, 'overview');
+      root.appendChild(h('a', { class: 'continue', href: campUrl(last.id, tabAllowedFor(lastTab)), onpointerenter: function () { prefetch(last.id); }, onfocus: function () { prefetch(last.id); } }, [
+        h('span', { class: 'continue-lbl', text: 'Continue where you left off' }), h('b', { text: last.name }), h('span', { class: 'continue-go', 'aria-hidden': 'true' }, [svg('arrow')])]));
+    }
+    // Filters: search and status once there are several campaigns; archived ones are always one click away.
+    if (all.length) {
+      var bar = h('div', { class: 'home-tools' });
+      if (many) {
+        var search = h('input', { class: 'input tb-search', type: 'search', placeholder: 'Search campaigns…', value: hf.q || '', 'aria-label': 'Search campaigns' });
+        search.addEventListener('input', function () { clearTimeout(search._t); search._t = setTimeout(function () { hf.q = search.value.trim(); save('home', hf); paintCards(); }, 120); });
+        bar.appendChild(search);
+        bar.appendChild(h('div', { class: 'seg', role: 'group', 'aria-label': 'Status' }, [['current', 'All'], ['active', 'Active'], ['planned', 'Planned'], ['ended', 'Ended']]
+          .concat(archived ? [['archived', 'Archived (' + archived + ')']] : []).map(function (o) {
+            return h('button', { type: 'button', 'aria-pressed': String(hf.status === o[0]), text: o[1], onclick: function () { hf.status = o[0]; save('home', hf); renderHome(); } });
+          })));
+      } else if (archived) {
+        bar.appendChild(h('button', { type: 'button', class: 'linkbtn', 'aria-pressed': String(hf.status === 'archived'), onclick: function () { hf.status = hf.status === 'archived' ? 'current' : 'archived'; save('home', hf); renderHome(); } },
+          [svg('archive'), hf.status === 'archived' ? 'Back to current campaigns' : 'Show archived (' + archived + ')']));
+      }
+      if (bar.children.length) root.appendChild(bar);
+    }
+    var grid = h('ul', { class: 'camp-grid', 'data-camp-grid': '', 'aria-label': 'Campaigns' });
+    root.appendChild(grid);
+    var live = h('p', { class: 'visually-hidden', 'aria-live': 'polite' });
+    root.appendChild(live);
+    function paintCards() {
+      grid.innerHTML = '';
+      if (!all.length) {
+        grid.replaceWith(grid = h('div', { class: 'empty home-empty', 'data-camp-grid': '' }, [h('h3', { text: 'No campaigns yet' }),
+          h('p', { text: 'A campaign groups the ads made for one push (like the Harvard study ads), with their copy, files and where they run.' }),
+          isEditor() ? h('button', { type: 'button', class: 'btn forest', style: 'margin-top:14px', onclick: function () { campaignSetForm(null); } }, [svg('plus'), 'Create the first campaign'])
+            : h('p', { text: 'Editors create campaigns. Ask one if you expected to see something here.' })]));
         return;
       }
-      sets = d.sets; id = d.set.id;
-      save('set', id);
-      if (sets.length > 1 || q) history.replaceState(null, '', '?set=' + id + location.hash);
-      picked.clear();
-      D = d; me = d.me.email; role = d.me.role || 'viewer'; M = model(d);
-      if (!f) f = defaults();
-      f = Object.assign(defaults(), f);
-      $('[data-email]').textContent = me || '';
-      var rb = $('[data-role]'); rb.textContent = (d.me.owner ? 'Owner' : ROLE_NAMES[role]); rb.hidden = false;
-      rb.title = { viewer: 'You can view, download and comment', editor: 'You can also edit copy, upload, review and manage campaigns', admin: 'You can also manage people' }[role];
-      $('[data-upload]').hidden = !isEditor();
-      $('[data-tab="edit"]').hidden = !isEditor();
-      $('[data-tab="people"]').hidden = !isAdmin();
-      renderPicker(id);
-      rerender();
-      route();
-      startTour(d.me);
-      startInbox();
-      if (isEditor()) (window.requestIdleCallback || setTimeout)(function () { needEditor().catch(function () {}); });
-    }).catch(function (e) { $('[data-grid]').innerHTML = ''; $('[data-grid]').appendChild(h('p', { class: 'notice', text: 'The ad library couldn’t load: ' + e.message })); });
+      var q = (hf.q || '').toLowerCase();
+      var list = all.filter(function (x) {
+        if (hf.status === 'archived' ? x.status !== 'archived' : x.status === 'archived' || (hf.status !== 'current' && x.status !== hf.status)) return false;
+        return !q || (x.name + ' ' + (x.summary || '') + ' ' + x.id).toLowerCase().indexOf(q) >= 0;
+      }).sort(function (a, b) {
+        if (a.sort_order != null || b.sort_order != null) return (a.sort_order == null ? 1e9 : a.sort_order) - (b.sort_order == null ? 1e9 : b.sort_order);
+        return (CARD_ORDER[a.status] || 0) - (CARD_ORDER[b.status] || 0) || (a.last_activity < b.last_activity ? 1 : -1);
+      });
+      if (!list.length) grid.appendChild(h('li', { class: 'empty' }, [h('h3', { text: hf.status === 'archived' ? 'No archived campaigns' : 'No campaigns match' }),
+        h('p', { text: q ? 'Try another word, or another status.' : 'Try another status.' })]));
+      list.forEach(function (x, i) { grid.appendChild(campCard(x, i)); });
+      live.textContent = plural(list.length, 'campaign') + ' shown';
+    }
+    paintCards();
   }
+  function tabAllowedFor(t) { return TABS.indexOf(t) >= 0 && t !== 'edit' ? t : 'overview'; }
+  function campCard(x, i) {
+    var c = x.cover, total = (x.approved || 0) + (x.in_review || 0) + (x.needs_changes || 0);
+    // Motion covers play while the card is on screen (adImg: the GIF loads only near the viewport, loops, and falls back
+    // to its poster off screen). With reduced motion on, the poster (the end card) is shown instead.
+    var cover = !c ? h('span', { class: 'ccard-mono', 'aria-hidden': 'true', text: (x.name || '?').trim().charAt(0).toUpperCase() })
+      : c.kind === 'motion' && c.poster_key && !reduced()
+        ? adImg({ id: c.id, key: c.r2_key, posterKey: c.poster_key, kind: 'motion', updated: c.updated_at, bytes: c.bytes, duration: c.duration, headlineText: c.headline || c.title },
+          { alt: '', width: c.width, height: c.height, loading: i < 6 ? 'eager' : 'lazy' })
+        : h('img', { src: '/files/' + (c.kind === 'motion' && c.poster_key ? c.poster_key : c.r2_key) + '?v=' + encodeURIComponent(c.updated_at || c.bytes), alt: '',
+          width: c.width, height: c.height, loading: i < 6 ? 'eager' : 'lazy', decoding: 'async' });
+    var url = campUrl(x.id, 'overview');
+    return h('li', { class: 'ccard' + (x.status === 'archived' ? ' is-archived' : ''), onpointerenter: function () { prefetch(x.id); } }, [
+      h('div', { class: 'ccard-cover' }, [cover]),
+      h('div', { class: 'ccard-body' }, [
+        h('div', { class: 'ccard-top' }, [campPill(x.status), x.start_date || x.end_date ? h('span', { class: 'ccard-dates', text: dates(x.start_date, x.end_date) }) : null]),
+        h('h2', { class: 'ccard-name' }, [h('a', { href: url, class: 'ccard-link', onfocus: function () { prefetch(x.id); } }, [x.name])]),
+        x.summary ? h('p', { class: 'ccard-sum', text: x.summary }) : h('p', { class: 'ccard-sum muted', text: 'No summary yet.' }),
+        total ? h('div', { class: 'bar sm', role: 'img', 'aria-label': x.approved + ' of ' + total + ' ads approved, ' + x.in_review + ' in review, ' + x.needs_changes + ' need changes' }, [
+          h('span', { class: 'status-approved', style: 'flex-grow:' + x.approved }), h('span', { class: 'status-in_review', style: 'flex-grow:' + x.in_review }),
+          h('span', { class: 'status-needs_changes', style: 'flex-grow:' + x.needs_changes })]) : null,
+        h('p', { class: 'ccard-stats' }, total ? [h('b', { text: String(x.ad_count) }), ' ads · ', h('b', { text: String(x.approved) }), ' approved' + (x.in_review ? ' · ' + x.in_review + ' in review' : '') + (x.needs_changes ? ' · ' + x.needs_changes + ' need changes' : '')]
+          : ['No ads yet']),
+        h('p', { class: 'ccard-foot', text: 'Updated ' + ago(x.last_activity || x.updated_at) }),
+      ]),
+    ]);
+  }
+  function renderHomeLoading() {
+    var root = $('[data-view="home"]');
+    root.innerHTML = '';
+    root.appendChild(h('div', { class: 'home-head' }, [h('div', {}, [h('p', { class: 'eyebrow', text: 'Yondr ad library' }), h('h1', { id: 'home-title', tabindex: '-1', text: 'Campaigns' })])]));
+    root.appendChild(h('ul', { class: 'camp-grid', 'aria-busy': 'true', 'aria-label': 'Loading campaigns' }, [0, 1, 2].map(function () { return h('li', { class: 'ccard skeleton' }, [h('div', { class: 'ccard-cover' }), h('div', { class: 'ccard-body' }, [h('i'), h('i'), h('i')])]); })));
+  }
+  function renderError(root, title, e, retry) {
+    root.innerHTML = '';
+    root.appendChild(h('div', { class: 'empty' }, [h('h3', { text: title }), h('p', { text: e.message }),
+      h('button', { type: 'button', class: 'btn forest', style: 'margin-top:14px', text: 'Try again', onclick: retry })]));
+  }
+
+  // ---------------------------------------------------------------- pages and routing
+  var APP = /^\/(?:c\/([a-z0-9-]{2,160})(?:\/(overview|ads|placements|copy|files|edit))?\/?|people\/?|index\.html)?$/;
+  function parse() {
+    var m = APP.exec(location.pathname);
+    if (m && m[1]) return { view: 'campaign', id: m[1], tab: m[2] || 'overview' };
+    if (/^\/people\/?$/.test(location.pathname)) return { view: 'people' };
+    return { view: 'home' };
+  }
+  function navigate(url, replace) {
+    history[replace ? 'replaceState' : 'pushState'](null, '', url);
+    return route();
+  }
+  var booted = false;
+  function showView(v) {
+    var changed = view !== v;
+    view = v;
+    document.querySelectorAll('[data-view]').forEach(function (el) { el.hidden = el.dataset.view !== v; });
+    if (v !== 'campaign') { picked.clear(); renderSelbar(); $('[data-ctabs-bar]').classList.remove('stuck'); }
+    return changed;
+  }
+  // After moving to another page: start at the top and put focus on its title, so screen readers say where you are.
+  function landed(sel) {
+    if (!booted) return;
+    window.scrollTo(0, 0);
+    var t = $(sel);
+    if (t) t.focus({ preventScroll: true });
+  }
+  function route() {
+    var r = parse(), dlg = $('[data-detail]');
+    if (dlg.open && !/^#ad=/.test(location.hash)) dlg.close();
+    try { switcher.hidePopover(); } catch (e) { /* not open */ }
+    if (r.view === 'people') return showPeople();
+    if (r.view === 'campaign') return showCampaign(r.id, r.tab);
+    return showHome();
+  }
+  window.addEventListener('popstate', function () { route(); });
+  // Links inside the app change the page without a reload (new tab, modified clicks and downloads work as usual).
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target || a.hasAttribute('download')) return;
+    var u = new URL(a.href, location.href);
+    if (u.origin !== location.origin || !APP.test(u.pathname)) return;
+    e.preventDefault();
+    try { document.querySelectorAll(':popover-open').forEach(function (p) { p.hidePopover(); }); } catch (er) { /* older browser */ }
+    if (u.pathname + u.search + u.hash !== location.pathname + location.search + location.hash) navigate(u.pathname + u.search + u.hash);
+  });
+
+  function loadHome() { return api('sets').then(function (r) { HOME = r; sets = r.sets; applyMe(r.me); return r; }); }
+  function showHome() {
+    var changed = showView('home');
+    document.title = 'Campaigns · Ad library · Yondr';
+    if (HOME) { renderHome(); if (changed) landed('#home-title'); if (!HOME.stale) return Promise.resolve(); }
+    else renderHomeLoading();
+    return loadHome().then(function () { if (view === 'home') { renderHome(); if (changed) landed('#home-title'); } })
+      .catch(function (e) { if (view === 'home' && !HOME) renderError($('[data-view="home"]'), 'The campaigns couldn’t load', e, showHome); });
+  }
+
+  // Opening a campaign: one request (prefetched when you point at its card).
+  var pre = {}, loadingReq = null;
+  function prefetch(id) {
+    if ((D && D.set.id === id) || (pre[id] && Date.now() - pre[id].t < 30000)) return;
+    var req = api('sets/' + encodeURIComponent(id));
+    req.catch(function () { delete pre[id]; });
+    pre[id] = { t: Date.now(), req: req };
+  }
+  function fetchSet(id) {
+    var p = pre[id];
+    delete pre[id];
+    return p && Date.now() - p.t < 30000 ? p.req : api('sets/' + encodeURIComponent(id));
+  }
+  function use(d) {
+    picked.clear();
+    D = d; sets = d.sets; M = model(d);
+    applyMe(d.me);
+    me = d.me.email;
+    save('set', d.set.id);
+    var old = d.set.id === 'harvard-study-2026' ? load('filters2', null) : null;   // filters saved before campaigns had their own
+    f = Object.assign(defaults(), load('filters:' + d.set.id, old) || {});
+    adsDirty = true;
+    $('[data-detail]').open && $('[data-detail]').close();
+  }
+  function showCampaign(id, t) {
+    var changed = showView('campaign');
+    if (D && D.set.id === id) {
+      setTab(t, true);
+      openFromHash();
+      if (changed) landed('#camp-title');
+      return Promise.resolve();
+    }
+    // Loading: the header and tabs show right away (the breadcrumb says where you're going).
+    var known = sets.find(function (x) { return x.id === id; });
+    var head = $('[data-camp-header]');
+    head.innerHTML = '';
+    head.appendChild(h('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' }, [h('ol', {}, [h('li', {}, [h('a', { href: '/', text: 'All campaigns' })]),
+      h('li', {}, [h('span', { 'aria-current': 'page', text: known ? known.name : 'Loading…' })])])]));
+    head.appendChild(h('div', { class: 'camp-title' }, [h('div', { class: 'camp-title-main' }, [h('h1', { id: 'camp-title', tabindex: '-1', text: known ? known.name : 'Loading campaign…' })])]));
+    document.querySelectorAll('[data-view="campaign"] [data-panel]').forEach(function (p) { p.hidden = p.dataset.panel !== 'overview'; });
+    var ov = $('[data-panel="overview"]');
+    ov.innerHTML = '';
+    ov.appendChild(h('div', { class: 'hero dark skeleton-hero', 'aria-busy': 'true' }, [h('p', { class: 'loading', style: 'color:var(--yondr-sage)', text: 'Loading the campaign…' })]));
+    var req = loadingReq = fetchSet(id);
+    return req.then(function (d) {
+      if (loadingReq !== req || view !== 'campaign') return;
+      use(d);
+      rerender();
+      tab = '';
+      setTab(t, true);
+      openFromHash();
+      landed('#camp-title');
+    }).catch(function (e) {
+      if (loadingReq !== req) return;
+      if (/not found/i.test(e.message)) return showMissing(id);
+      renderError(ov, 'This campaign couldn’t load', e, function () { showCampaign(id, t); });
+    });
+  }
+  // #ad=<id>[/edit] on a campaign page opens that ad (links from comments, notifications and Slack).
+  function openFromHash() {
+    var m = /^#ad=([a-z0-9-]+)(\/edit)?/.exec(location.hash);
+    if (!m) return false;
+    if (!byId(m[1])) {
+      var other = setForAd(m[1]);
+      if (other && other !== D.set.id) { navigate(campUrl(other, 'ads') + location.hash, true); return true; }
+      toast('That ad isn’t in this campaign any more.');
+      history.replaceState(null, '', location.pathname);
+      return false;
+    }
+    if (tab !== 'ads') setTab('ads', true);
+    openDetail(m[1], true, !!m[2]);
+    return true;
+  }
+  window.addEventListener('hashchange', function () { if (view === 'campaign' && M) openFromHash(); else if (legacyish()) boot(); });
+  function showMissing(id) {
+    showView('missing');
+    document.title = 'Campaign not found · Ad library · Yondr';
+    var root = $('[data-view="missing"]');
+    root.innerHTML = '';
+    root.appendChild(h('div', { class: 'empty', style: 'margin-top:24px' }, [h('h1', { id: 'missing-title', tabindex: '-1', class: 'empty-title', text: 'Campaign not found' }),
+      h('p', { text: 'There’s no campaign at “/c/' + id + '”. It may have a different address; find it on the Campaigns page.' }),
+      h('a', { class: 'btn forest', style: 'margin-top:14px', href: '/' }, [svg('back'), 'All campaigns'])]));
+    landed('#missing-title');
+  }
+  function showPeople() {
+    var changed = showView('people');
+    document.title = 'People · Ad library · Yondr';
+    var p = $('[data-panel="people"]');
+    return (me ? Promise.resolve() : api('me').then(applyMe)).then(function () {
+      if (!isAdmin()) {
+        p.innerHTML = '';
+        p.appendChild(h('div', { class: 'empty' }, [h('h1', { id: 'people-title', tabindex: '-1', class: 'empty-title', text: 'People & permissions' }),
+          h('p', { text: 'Only admins can give people roles. Ask an admin if you need more access.' }), h('a', { class: 'btn line', style: 'margin-top:14px', href: '/' }, [svg('back'), 'All campaigns'])]));
+      } else renderPeople();
+      if (changed) landed('#people-title');
+    }).catch(function (e) { renderError(p, 'People couldn’t load', e, showPeople); });
+  }
+
+  // Older links: /?set=<id>, #ad=<id>[/edit], #campaigns, #copy, #edit, #people. Sent to their new address.
+  function legacyish() {
+    if (!/^\/(index\.html)?$/.test(location.pathname)) return false;
+    return new URLSearchParams(location.search).has('set') || /^#(ad=[a-z0-9-]+(\/edit)?|campaigns|copy|edit|people|ads)$/.test(location.hash);
+  }
+  function legacyTarget() {
+    var q = new URLSearchParams(location.search), hash = location.hash, t = hash.slice(1);
+    var m = /^#ad=([a-z0-9-]+)(\/edit)?$/.exec(hash);
+    var id = q.get('set');
+    q.delete('set');
+    var rest = q.toString() ? '?' + q : '';
+    if (t === 'people') return '/people' + rest;
+    var has = function (x) { return x && sets.some(function (s) { return s.id === x; }); };
+    if (!has(id)) id = (m && setForAd(m[1])) || (has(load('set', null)) && load('set', null)) || (has('harvard-study-2026') && 'harvard-study-2026') || (sets[0] && sets[0].id) || id;
+    if (!id) return '/' + rest;
+    var to = m ? 'ads' : ({ campaigns: 'placements', copy: 'copy', edit: 'edit' })[t] || 'ads';
+    return campUrl(id, to) + rest + (m ? hash : '');
+  }
+
+  // Who you are: the role decides what's shown (the API decides what's allowed).
+  var meReady = false;
+  function applyMe(m) {
+    if (!m) return;
+    me = m.email; role = m.role || 'viewer';
+    $('[data-email]').textContent = me || '';
+    var rb = $('[data-role]'); rb.textContent = (m.owner ? 'Owner' : ROLE_NAMES[role]); rb.hidden = false;
+    rb.title = { viewer: 'You can view, download and comment', editor: 'You can also create campaigns, edit copy, upload and review', admin: 'You can also manage people' }[role];
+    $('[data-people-link]').hidden = !isAdmin();
+    if (meReady) return;
+    meReady = true;
+    startTour(m);
+    startInbox();
+    if (isEditor()) (window.requestIdleCallback || setTimeout)(function () { needEditor().catch(function () {}); });
+  }
+
+  function boot() {
+    var start = legacyish()
+      ? loadHome().then(function () { return navigate(legacyTarget(), true); })
+      : route();
+    return Promise.resolve(start).catch(function (e) {
+      showView('home');
+      renderError($('[data-view="home"]'), 'The ad library couldn’t load', e, function () { location.reload(); });
+    }).then(function () { booted = true; });
+  }
+
   // ---------------------------------------------------------------- notifications (the bell)
   var inboxTimer = null;
   function startInbox() {
@@ -1102,9 +1736,11 @@
       return h('li', {}, [h('button', { type: 'button', class: n.read_at ? '' : 'unread', onclick: function () {
         if (!n.read_at) api('notifications/read', { method: 'POST', body: { id: n.id } }).then(loadInbox);
         if (box.hidePopover) box.hidePopover();
-        var go = function () { if (n.ad_id && byId(n.ad_id)) openDetail(n.ad_id); else if (n.kind === 'review_needed' && isEditor()) { setTab('ads'); setF('status', 'in_review'); } };
-        if (n.set_id && M && n.set_id !== M.set.id) boot(n.set_id).then(go); else go();
-      } }, [h('span', { class: 'inbox-ico', 'aria-hidden': 'true' }, [svg(ICONS[n.kind] || 'chat')]), h('span', {}, [n.text, h('small', { text: ago(n.created_at) })])])]);
+        var go = function () { if (n.ad_id && byId(n.ad_id)) openDetail(n.ad_id); else if (n.kind === 'review_needed' && isEditor()) showStatus('in_review'); };
+        // Notifications about a campaign open it (on its Ads tab) first.
+        if (n.set_id && (view !== 'campaign' || !D || n.set_id !== D.set.id)) navigate(campUrl(n.set_id, 'ads')).then(go); else if (n.set_id || view === 'campaign') { if (tab !== 'ads' && n.set_id) setTab('ads'); go(); }
+      } }, [h('span', { class: 'inbox-ico', 'aria-hidden': 'true' }, [svg(ICONS[n.kind] || 'chat')]),
+        h('span', {}, [n.set_name ? h('span', { class: 'inbox-camp', text: n.set_name }) : null, n.text, h('small', { text: ago(n.created_at) })])])]);
     })));
   }
 
@@ -1117,25 +1753,34 @@
     var q = new URLSearchParams(location.search);
     if (q.has('tour')) { // /?tour=1 (from the help center) replays the tour
       q.delete('tour'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
-      setTimeout(function () { window.YondrTour.start(role, saveTour); }, 500);
+      setTimeout(function () { window.YondrTour.start(role, saveTour, tourNav); }, 500);
       return;
     }
-    if (!location.hash || location.hash === '#') window.YondrTour.maybe(meInfo, saveTour);
+    if (!location.hash || location.hash === '#') window.YondrTour.maybe(meInfo, saveTour, tourNav);
+  }
+  // The tour moves between pages: 'home', 'campaign' (its overview) or 'campaign:ads'. Resolves false if there's
+  // no campaign to show (the tour skips those steps).
+  function tourNav(where) {
+    var go = function (u) { return location.pathname === u ? Promise.resolve(true) : navigate(u).then(function () { return true; }); };
+    if (where === 'home') return go('/');
+    var list = (HOME && HOME.sets) || sets, id = D ? D.set.id : load('set', null);
+    if (!list.some(function (x) { return x.id === id; })) { var c = list.find(function (x) { return x.status !== 'archived'; }) || list[0]; id = c && c.id; }
+    if (!id) return Promise.resolve(false);
+    return go(campUrl(id, where === 'campaign:ads' ? 'ads' : 'overview'));
   }
   document.querySelector('[data-tour-replay]').addEventListener('click', function () {
     var menu = document.getElementById('help-menu');
     if (menu.hidePopover) menu.hidePopover();
     if (detailDlg.open) detailDlg.close();
-    setTab('ads');
     window.scrollTo({ top: 0 });
-    setTimeout(function () { window.YondrTour.start(role, saveTour); }, 150);
+    setTimeout(function () { window.YondrTour.start(role, saveTour, tourNav); }, 150);
   });
   // A small "?" that opens the matching help article in a new tab (so nothing in progress is lost).
   function helpLink(id, what) { return h('a', { class: 'helplink', href: '/help#' + id, target: '_blank', rel: 'noopener', title: 'Help: ' + what, 'aria-label': 'Help: ' + what, text: '?' }); }
 
   // Shared with editor.js (the Edit copy tab).
   function editorApi() {
-    return { api: api, toast: toast, refresh: refresh, rerender: function () { renderGrid(); }, h: h, helpLink: helpLink, model: function () { return M; }, data: function () { return D; }, me: function () { return me; }, setTab: setTab };
+    return { api: api, toast: toast, refresh: refresh, rerender: function () { if (tab === 'ads') renderGrid(); else adsDirty = true; }, h: h, helpLink: helpLink, model: function () { return M; }, data: function () { return D; }, me: function () { return me; }, setTab: setTab };
   }
 
   // ---------------------------------------------------------------- People tab (admins)
@@ -1156,10 +1801,10 @@
     var errEl = h('p', { class: 'err', role: 'alert' });
     var ROLE_HELP = [
       ['viewer', 'Viewer', 'Browse every ad, download them (one or a zip) and comment. Everyone who signs in starts here.'],
-      ['editor', 'Editor', 'Everything viewers can do, plus edit taglines, headlines, descriptions and the CTA (the ads re-render), upload ads, set status and run dates, approve, and manage campaigns.'],
-      ['admin', 'Admin', 'Everything editors can do, plus give people roles here and delete any ad or campaign.'],
+      ['editor', 'Editor', 'Everything viewers can do, plus create, edit and archive campaigns, edit taglines, headlines, descriptions and the CTA (the ads re-render), upload ads and files, set status and run dates, and approve.'],
+      ['admin', 'Admin', 'Everything editors can do, plus give people roles here and delete any ad, file or placement.'],
     ];
-    p.appendChild(h('div', { class: 'camp-head' }, [h('h2', { text: 'People & permissions' }), helpLink('people', 'People & permissions'),
+    p.appendChild(h('div', { class: 'camp-head' }, [h('h1', { id: 'people-title', tabindex: '-1', text: 'People & permissions' }), helpLink('people', 'People & permissions'),
       h('p', { text: 'Anyone with an @overyondr.com email can sign in and starts as a viewer. Give people editor or admin access here.' })]));
     p.appendChild(h('div', { class: 'roles' }, ROLE_HELP.map(function (x) { return h('div', { class: 'panel role-card' }, [h('span', { class: 'pill role-' + x[0], text: x[1] }), h('p', { text: x[2] })]); })));
     p.appendChild(h('form', { class: 'panel people-add', onsubmit: function (e) {
@@ -1185,9 +1830,9 @@
       var d = a.detail || {};
       if (a.action === 'role_set') return person(a.actor) + ' made ' + person(a.target) + ' ' + (ROLE_NAMES[d.role] || d.role).toLowerCase();
       if (a.action === 'role_removed') return person(a.actor) + ' set ' + person(a.target) + ' back to viewer';
-      if (a.action === 'copy_updated') return person(a.actor) + ' edited the copy (' + (d.changed || []).length + ' change' + ((d.changed || []).length === 1 ? '' : 's') + ')';
-      if (a.action === 'ads_rerendered') return person(a.actor) + ' re-rendered ' + d.count + ' ads' + (d.failed ? ' (' + d.failed + ' failed)' : '');
-      return person(a.actor) + ' ' + a.action;
+      // Everything else happened in a campaign (the target): say which.
+      var camp = sets.find(function (x) { return x.id === a.target; });
+      return sayActivity(a) + (camp ? ' · ' + camp.name : a.target ? ' · ' + a.target : '');
     };
     if (r.help && r.help.length) p.appendChild(h('div', { class: 'panel', style: 'margin-top:20px' }, [h('h3', { text: 'Help center feedback' }),
       h('p', { class: 'hint', style: 'margin:0 0 10px', text: 'What people said under “Was this helpful?” and “Still stuck?”. Use it to fix confusing articles or features.' }),

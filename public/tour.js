@@ -2,28 +2,34 @@
  *   First visit: the tour for your role (viewer, editor or admin).
  *   Role went up since your last tour (e.g. viewer -> editor): a short "new for you" tour of just the added features.
  * What you've seen is stored per person on the server (users.tour_role), so it follows you across browsers.
- * Replay any time from Help > Take the tour. */
+ * Replay any time from Help > Take the tour.
+ * Steps can move between pages first: go: 'home' (the Campaigns page), 'campaign' (a campaign's overview) or
+ * 'campaign:ads'. The app passes nav(go), which resolves when that page is drawn (false: nothing to show, skip). */
 (function () {
   'use strict';
   var RANK = { viewer: 0, editor: 1, admin: 2 };
   // Kept short on purpose: one step per main idea. Everything else is in the help center.
   var STEPS = {
     viewer: [
-      { title: 'Welcome to the Yondr ad library', text: 'Every Yondr display ad, in every size, ready to download and use. Four quick tips.', wide: true },
-      { sel: '[data-toolbar]', title: 'Find ads fast', text: 'Search, or filter by version, size, headline and status. Matrix shows the whole set on one screen.' },
-      { sel: '.card', title: 'Open, download, select', text: 'Click an ad for details and comments, the download button to download it, or tick several (or use Download kit) to get a zip.' },
-      { sel: '[data-help-btn]', title: 'Need anything else?', text: 'Ad copy and specs are on the Copy & specs tab. Help has answers to everything, and this tour.' },
+      { title: 'Welcome to the Yondr ad library', text: 'Everything is organised by campaign: each one holds its ads, their copy and specs, and supporting files. A few quick tips.', wide: true },
+      { go: 'home', sel: '.ccard', title: 'Start with a campaign', text: 'Each card shows a campaign’s status, dates and how many of its ads are approved. Open one to see everything in it.' },
+      { go: 'campaign', sel: '[data-camp-header]', title: 'You always know where you are', text: 'The breadcrumb shows the campaign you’re in. Click its name to jump to another campaign; All campaigns takes you back.' },
+      { go: 'campaign', sel: '[data-camp-tabs]', title: 'Everything for this campaign', text: 'Overview shows progress and links. Ads, Copy & specs and Files have the rest. Placements (optional) logs where the ads run.' },
+      { go: 'campaign:ads', sel: '[data-toolbar]', title: 'Find ads fast', text: 'Search, or filter by version, size, headline and status. Matrix shows the whole campaign on one screen.' },
+      { go: 'campaign:ads', sel: '.card', title: 'Open, download, select', text: 'Click an ad for details and comments, the download button to download it, or tick several (or use Download kit) to get a zip.' },
+      { sel: '[data-help-btn]', title: 'Need anything else?', text: 'Help has answers to everything, and this tour.' },
     ],
     editor: [
-      { sel: '.card .btn.forest', title: 'Edit any ad', text: 'Click Edit to change an ad’s text with a live preview; it updates in the background. Review steps through ads waiting for approval.', pad: 6 },
+      { go: 'campaign:ads', sel: '.card .btn.forest', title: 'Edit any ad', text: 'Click Edit to change an ad’s text with a live preview; it updates in the background. Review steps through ads waiting for approval.', pad: 6 },
+      { go: 'home', sel: '[data-new-campaign]', title: 'Start a new campaign', text: 'Give it a name, dates, an owner and links, then upload its ads. When it’s over, archive it: nothing is deleted.' },
     ],
     admin: [
-      { sel: '[data-tab="people"]', title: 'Give people access', text: 'On People, type a name to find someone and make them a viewer, editor or admin. The bell keeps everyone posted on suggestions and reviews.' },
+      { sel: '[data-people-link]', title: 'Give people access', text: 'On People, type a name to find someone and make them a viewer, editor or admin. The bell keeps everyone posted on suggestions and reviews.' },
     ],
   };
   var NEW_TITLE = { editor: 'You’re now an editor', admin: 'You’re now an admin' };
 
-  var root, hole, card, steps = [], at = 0, onEnd = null, lastFocus = null;
+  var root, hole, card, steps = [], at = 0, onEnd = null, lastFocus = null, nav = null, busy = false;
 
   function stepsFor(role) {
     var list = STEPS.viewer.slice(0, -1);
@@ -51,7 +57,7 @@
     document.body.appendChild(root);
     document.body.classList.add('tour-active');
     hole = root.firstChild; card = root.lastChild;
-    root.addEventListener('click', function (e) { if (e.target === root) next(); });
+    root.addEventListener('click', function (e) { if (e.target === root && !busy) next(); });
     document.addEventListener('keydown', key, true);
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, { passive: true });
@@ -59,8 +65,8 @@
   function key(e) {
     if (!root) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(false); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); go(at - 1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); if (!busy) next(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (!busy) go(at - 1, -1); }
     else if (e.key === 'Tab') { // keep focus in the card
       var f = card.querySelectorAll('button'); if (!f.length) return;
       var first = f[0], last = f[f.length - 1];
@@ -87,11 +93,22 @@
     var left = Math.min(Math.max(12, r.left + r.width / 2 - cw / 2), vw - cw - 12);
     card.style.left = left + 'px'; card.style.top = top + 'px'; card.style.width = cw + 'px';
   }
-  function go(i) {
+  // dir: 1 forward, -1 back. Moves to the step's page first, then skips it if its target isn't there for this person.
+  function go(i, dir) {
+    dir = dir || 1;
     if (i < 0) return;
-    // Skip steps whose target isn't on screen for this person (e.g. no cards yet).
-    while (i < steps.length && steps[i].sel && !steps[i].wide && !visible(document.querySelector(steps[i].sel))) i++;
     if (i >= steps.length) return end(true);
+    var s = steps[i];
+    var ready = s.go && nav ? Promise.resolve(nav(s.go)) : Promise.resolve(true);
+    busy = true;
+    ready.then(function (ok) { return new Promise(function (r) { setTimeout(function () { r(ok); }, s.go ? 120 : 0); }); }).then(function (ok) {
+      busy = false;
+      if (!root) return;
+      if (ok === false || (s.sel && !s.wide && !visible(document.querySelector(s.sel)))) return go(i + dir, dir);
+      show(i);
+    }, function () { busy = false; if (root) go(i + dir, dir); });
+  }
+  function show(i) {
     at = i;
     var s = steps[i], el = target(), n = steps.length;
     card.innerHTML = '';
@@ -105,7 +122,7 @@
     card.querySelector('.tour-next').textContent = i === n - 1 ? (n === 1 ? 'Got it' : 'Done') : i === 0 && s.wide ? 'Show me' : 'Next';
     card.querySelector('.tour-skip').onclick = function () { end(false); };
     card.querySelector('.tour-next').onclick = next;
-    var back = card.querySelector('.tour-back'); if (back) back.onclick = function () { go(at - 1); };
+    var back = card.querySelector('.tour-back'); if (back) back.onclick = function () { if (!busy) go(at - 1, -1); };
     if (el && !s.wide) reveal(el);
     setTimeout(place, 30); setTimeout(place, 400);
     place();
@@ -120,7 +137,7 @@
     if (need > vh) { el.scrollIntoView({ block: 'center', behavior: smooth }); return; }
     window.scrollTo({ top: Math.max(0, window.scrollY + r.top - Math.max(16, (vh - need) / 2)), behavior: smooth });
   }
-  function next() { go(at + 1); }
+  function next() { if (!busy) go(at + 1, 1); }
   function end(done) {
     if (!root) return;
     document.removeEventListener('keydown', key, true);
@@ -131,8 +148,9 @@
     if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
     if (onEnd) onEnd(done);
   }
-  function start(list, cb) {
+  function start(list, cb, navFn) {
     if (root || !list.length) return;
+    nav = navFn || null;
     lastFocus = document.activeElement;
     steps = list; onEnd = cb || null;
     build();
@@ -141,14 +159,14 @@
 
   window.YondrTour = {
     // Full tour for a role.
-    start: function (role, cb) { start(stepsFor(role), cb); },
+    start: function (role, cb, navFn) { start(stepsFor(role), cb, navFn); },
     // Decide on page load: nothing, the full tour, or what's new since the last tour.
-    maybe: function (me, save) {
+    maybe: function (me, save, navFn) {
       if (!me || !me.role) return;
       var seen = me.tourRole, role = me.role;
       if (seen && RANK[seen] >= RANK[role]) return;
       var list = seen ? newSteps(seen, role) : stepsFor(role);
-      setTimeout(function () { start(list, function () { save(role); }); }, 600);
+      setTimeout(function () { start(list, function () { save(role); }, navFn); }, 600);
     },
   };
 })();
