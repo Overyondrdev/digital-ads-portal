@@ -881,16 +881,6 @@
     dlg.showModal();
     return dlg;
   }
-  // The shared people picker (auth.overyondrdev.com/people-picker.js) puts its list on <body>, which a modal <dialog>
-  // covers (top layer, rest inert). While a person field inside a dialog is in use, keep the list inside that dialog.
-  function adoptPeopleList(e) {
-    var t = e.target, box = document.getElementById('ypp-list');
-    if (!box || !t || !t.matches || !t.matches('[data-people]')) return;
-    var home = t.closest('dialog[open]') || document.body;
-    if (box.parentNode !== home) home.appendChild(box);
-  }
-  ['focusin', 'input', 'keydown'].forEach(function (ev) { document.addEventListener(ev, adoptPeopleList, true); document.addEventListener(ev, adoptPeopleList); });
-
   function field(name, lbl, input, hint) { input.name = name; return h('label', {}, [lbl, input, hint ? h('span', { class: 'hint', text: hint }) : null]); }
   function options(map, cur) { return Object.keys(map).map(function (k) { return h('option', { value: k, selected: k === cur, text: map[k] }); }); }
 
