@@ -29,5 +29,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/Overyondrdev/digital-ads-portal.git"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }
