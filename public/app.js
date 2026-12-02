@@ -409,7 +409,7 @@
     var sizes = h('div', { class: 'fgroup', role: 'group', 'aria-label': 'Sizes' }, [h('span', { class: 'lbl', 'aria-hidden': 'true', text: 'Size' })]);
     M.sizes.forEach(function (s) {
       var on = f.sizes.indexOf(s.id) >= 0, k = 14 / Math.max(s.w, s.h);
-      sizes.appendChild(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(on), title: s.name, 'aria-label': s.name + ' ' + s.w + ' by ' + s.h,
+      sizes.appendChild(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(on), title: s.name, 'aria-label': s.w + '×' + s.h + ' ' + s.name,
         onclick: function () { var a = f.sizes.slice(), i = a.indexOf(s.id); if (i < 0) a.push(s.id); else a.splice(i, 1); setF('sizes', a); } },
         [h('span', { class: 'shape', 'aria-hidden': 'true', style: 'width:' + Math.max(3, Math.round(s.w * k)) + 'px;height:' + Math.max(3, Math.round(s.h * k)) + 'px' }), s.w + '×' + s.h]));
     });
@@ -1813,7 +1813,7 @@
         h('td', { text: u.owner ? 'Set in configuration' : u.added_by ? person(u.added_by) : 'Signed in' }),
       ]);
     });
-    p.appendChild(h('div', { class: 'panel', style: 'margin-top:20px;overflow-x:auto' }, [h('table', { class: 'spec people' }, [
+    p.appendChild(h('div', { class: 'panel', style: 'margin-top:20px;overflow-x:auto', tabindex: '0', role: 'region', 'aria-label': 'People and roles' }, [h('table', { class: 'spec people' }, [
       h('thead', {}, [h('tr', {}, ['Person', 'Role', 'Last visit', 'Role set by'].map(function (t) { return h('th', { scope: 'col', text: t }); }))]),
       h('tbody', {}, rows)])]));
     var say = function (a) {
