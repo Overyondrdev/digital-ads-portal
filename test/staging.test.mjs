@@ -7,16 +7,8 @@ import { experimental_readRawConfig } from 'wrangler';
 import { stagingProblems } from '../scripts/staging-rules.mjs';
 import { buildFixture } from '../scripts/seed-staging.mjs';
 import { TEST_PEOPLE } from '../src/test-people.js';
-import { OWNER, startPortal } from './helpers.mjs';
+import { OWNER, startPortal, testKeys } from './helpers.mjs';
 
-async function testKeys(kid = 'staging-test-unit') {
-  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const pub = await crypto.subtle.exportKey('jwk', kp.publicKey), priv = await crypto.subtle.exportKey('jwk', kp.privateKey);
-  return {
-    STAGING_TEST_JWK: JSON.stringify({ kty: pub.kty, crv: pub.crv, x: pub.x, y: pub.y, kid }),
-    STAGING_TEST_PRIVATE_JWK: JSON.stringify({ kty: priv.kty, crv: priv.crv, x: priv.x, y: priv.y, d: priv.d }),
-  };
-}
 const KEY = 'stgkey_unit-test-key-0123456789abcdefghijklmnop';
 const P = Object.fromEntries(Object.entries(TEST_PEOPLE).map(([k, v]) => [k, v.email]));
 
@@ -126,6 +118,13 @@ describe('config guard rails (scripts/check-staging.mjs)', () => {
     c.env.staging.name = c.name;
     const out = stagingProblems(c).join('\n');
     for (const x of ['database', 'bucket', 'host', 'Worker name']) assert.match(out, new RegExp(x));
+  });
+  test('staging with email, crons, Slack, public URLs or a private key fails', () => {
+    const e = real();
+    e.env.staging.vars.RESEND_API_KEY = 'x';
+    e.env.staging.triggers = { crons: ['0 9 * * *'] };
+    const eo = stagingProblems(e).join('\n');
+    assert.match(eo, /email/); assert.match(eo, /crons/);
   });
   test('staging with Slack, public URLs or a private key fails', () => {
     const c = real();

@@ -30,8 +30,14 @@ export async function startPortal({ env, vars = {} } = {}) {
     worker,
     /** Direct access to the local D1 database (to arrange data and check what the API did). */
     sql,
-    /** A request as someone (X-Dev-Email), JSON body or FormData. Returns { status, body, headers, res }. */
+    /**
+     * A request as someone (X-Dev-Email), JSON body or FormData. Returns { status, body, headers, res }.
+     * Changes (not GET/HEAD) carry what the app sends: X-Yondr-Ads: 1 and this site's Origin (CSRF protection).
+     * Pass a header as null to leave it out (e.g. { 'x-yondr-ads': null } for a cross-site-style request).
+     */
     async call(as, method, path, body, headers = {}) {
+      const csrf = ['GET', 'HEAD'].includes(method) ? {} : { 'x-yondr-ads': '1', origin: 'http://localhost' };
+      const all = Object.fromEntries(Object.entries({ ...csrf, ...headers }).filter(([, v]) => v !== null && v !== undefined));
       // FormData is encoded here (multipart bytes + boundary), so it reaches workerd intact.
       let payload = body && JSON.stringify(body), type = 'application/json';
       if (body instanceof FormData) {
@@ -41,7 +47,7 @@ export async function startPortal({ env, vars = {} } = {}) {
       }
       const res = await worker.fetch('http://localhost' + path, {
         method, redirect: 'manual',
-        headers: { ...(as ? { 'x-dev-email': as } : {}), ...(body ? { 'content-type': type } : {}), ...headers },
+        headers: { ...(as ? { 'x-dev-email': as } : {}), ...(body ? { 'content-type': type } : {}), ...all },
         body: payload,
       });
       const text = await res.text();
@@ -54,6 +60,16 @@ export async function startPortal({ env, vars = {} } = {}) {
       await worker.dispose();
       rmSync(dir, { recursive: true, force: true });
     },
+  };
+}
+
+/** A staging-only test key pair (as in wrangler.toml [env.staging.vars] + the STAGING_TEST_PRIVATE_JWK secret). */
+export async function testKeys(kid = 'staging-test-unit') {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const pub = await crypto.subtle.exportKey('jwk', kp.publicKey), priv = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  return {
+    STAGING_TEST_JWK: JSON.stringify({ kty: pub.kty, crv: pub.crv, x: pub.x, y: pub.y, kid }),
+    STAGING_TEST_PRIVATE_JWK: JSON.stringify({ kty: priv.kty, crv: priv.crv, x: priv.x, y: priv.y, d: priv.d }),
   };
 }
 

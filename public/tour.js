@@ -20,7 +20,7 @@
       { sel: '[data-help-btn]', title: 'Need anything else?', text: 'Help has answers to everything, and this tour.' },
     ],
     editor: [
-      { go: 'campaign:ads', sel: '.card .btn.forest', title: 'Edit any ad', text: 'Click Edit to change an ad’s text with a live preview; it updates in the background. Review steps through ads waiting for approval.', pad: 6 },
+      { go: 'campaign:ads', sel: '.card .btn.forest', title: 'Edit any ad', text: 'Click Edit to change an ad’s text with a live preview; it updates in the background. Review, at the top, lists every ad waiting for approval across campaigns, oldest first.', pad: 6 },
       { go: 'home', sel: '[data-new-campaign]', title: 'Start a new campaign', text: 'Give it a name, dates, an owner and links, then upload its ads. When it’s over, archive it: nothing is deleted.' },
     ],
     admin: [

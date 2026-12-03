@@ -17,6 +17,7 @@ import { can, helpContacts, helpFeedback, log, seen, setTourRole, tourRole, user
 import { editors, inbox, notify } from './notify';
 import { getSettings, isAuthor, settingsApi } from './settings';
 import { isStaging, stagingRoute, withRibbon } from './staging';
+import { requestReview, reviewOutcome, reviewQueue, sendReminders } from './review';
 
 interface Env {
   AD_ASSETS: R2Bucket;
@@ -28,6 +29,12 @@ interface Env {
   DEV_EMAIL?: string; // local development only (.dev.vars); never set in production
   SLACK_WEBHOOK_URL?: string; // optional secret: Slack incoming webhook for notifications (src/notify.ts)
   SEPARATE_REVIEWER?: string; // optional: default of the "a different person must approve" setting (src/settings.ts)
+  EMAIL_NOTIFICATIONS?: string; // optional: default of the "email people about reviews" setting
+  REMINDER_DAYS?: string; // optional: default of the daily reminder's "waiting longer than" (days; 0 = off)
+  RESEND_API_KEY?: string; // optional secret: Resend key (sending access) for email (src/email.ts); none = no email
+  MAIL_FROM?: string; // sender address (ads@overyondrdev.com) and name
+  MAIL_FROM_NAME?: string;
+  APP_URL?: string; // the portal's address in links (default https://ads.overyondrdev.com; staging sets its own)
   STAGING?: string; // "1" only on the staging twin ([env.staging] in wrangler.toml; src/staging.ts)
   STAGING_TEST_JWK?: string; // staging only: public key of the test sign-in
   STAGING_TEST_PRIVATE_JWK?: string; // staging only (secret): its private key
@@ -141,7 +148,8 @@ const COVER = (vis: string) => `(SELECT a.id FROM ads a WHERE a.set_id = s.id AN
 async function listSets(env: Env, who: Who) {
   await seen(env, who.email);
   const vis = visibleAds(who);
-  const { results } = await env.DB.prepare(`SELECT s.id, s.name, s.summary, s.status, s.start_date, s.end_date, s.owner_email, s.sort_order,
+  const { results } = await env.DB.prepare(`SELECT s.id, s.name, s.summary, s.status, s.start_date, s.end_date, s.owner_email, s.reviewer_email, s.sort_order,
+      (SELECT MIN(a.updated_at) FROM ads a WHERE a.set_id = s.id AND a.status = 'in_review' AND ${vis}) AS oldest_review,
       s.created_at, s.updated_at, s.archived_at, ${COVER(vis)} AS cover_id,
       (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status != 'archived' AND ${vis}) AS ad_count,
       (SELECT COUNT(*) FROM ads a WHERE a.set_id = s.id AND a.status = 'approved' AND ${vis}) AS approved,
@@ -225,6 +233,11 @@ function setFields(b: any, partial: boolean): { out?: Record<string, unknown>; e
     if (o && !EMAIL.test(o)) return { error: 'Pick the owner from the list, or leave it empty.' };
     out.owner_email = o || null;
   }
+  if ('reviewer_email' in b) {
+    const r = clip(b.reviewer_email, 200).toLowerCase();
+    if (r && !EMAIL.test(r)) return { error: 'Pick the reviewer from the list, or leave it empty (every editor reviews).' };
+    out.reviewer_email = r || null;
+  }
   for (const k of ['study_url', 'release_url']) if (k in b) {
     const raw = clip(b[k], 1000);
     if (raw && !url(raw)) return { error: 'Links must be full web addresses, starting with https://' };
@@ -234,6 +247,12 @@ function setFields(b: any, partial: boolean): { out?: Record<string, unknown>; e
   return { out };
 }
 const datesInOrder = (start: unknown, end: unknown) => !start || !end || String(start) <= String(end);
+// A campaign's reviewer must be able to approve: an editor or admin (or an owner).
+async function reviewerProblem(env: Env, email: unknown): Promise<string | null> {
+  if (!email) return null;
+  const r = await whoIs(env, String(email));
+  return can(r, 'editor') ? null : `${String(email)} can’t approve ads yet. An admin can make them an editor (People), or leave the reviewer empty.`;
+}
 
 async function createSet(request: Request, env: Env, who: Who) {
   const b: any = await request.json().catch(() => ({}));
@@ -241,6 +260,8 @@ async function createSet(request: Request, env: Env, who: Who) {
   if (error || !out) return err(400, error || 'Invalid campaign.');
   if (!datesInOrder(out.start_date, out.end_date)) return err(400, 'The end date is before the start date.');
   if (out.status === 'archived') return err(400, 'A new campaign can’t start archived.');
+  const rp = await reviewerProblem(env, out.reviewer_email);
+  if (rp) return err(400, rp);
   // The address (slug) is chosen once: ad ids and file keys start with it, so it can’t change later.
   const chosen = typeof b.id === 'string' && b.id.trim() !== '';
   let id = chosen ? String(b.id).trim().toLowerCase() : slug(out.name);
@@ -251,10 +272,10 @@ async function createSet(request: Request, env: Env, who: Who) {
     id = (id.slice(0, 50) + '-' + Date.now().toString(36)).slice(0, 60);
   }
   const ts = now();
-  await env.DB.prepare(`INSERT INTO ad_sets (id, name, summary, study_url, release_url, copy, created_by, created_at, updated_at, status, start_date, end_date, owner_email, sort_order)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  await env.DB.prepare(`INSERT INTO ad_sets (id, name, summary, study_url, release_url, copy, created_by, created_at, updated_at, status, start_date, end_date, owner_email, sort_order, reviewer_email)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(id, out.name, out.summary ?? null, out.study_url ?? null, out.release_url ?? null, '{}', who.email, ts, ts, out.status || 'active',
-      out.start_date ?? null, out.end_date ?? null, out.owner_email === undefined ? who.email : out.owner_email, out.sort_order ?? null).run();
+      out.start_date ?? null, out.end_date ?? null, out.owner_email === undefined ? who.email : out.owner_email, out.sort_order ?? null, out.reviewer_email ?? null).run();
   await log(env, who.email, 'campaign_created', id, { name: out.name });
   return json({ id }, 201);
 }
@@ -271,6 +292,7 @@ async function updateSet(request: Request, env: Env, id: string, who: Who) {
       return err(400, 'That ad isn’t in this campaign.');
     out.cover_ad_id = b.cover_ad_id || null;
   }
+  if ('reviewer_email' in out && out.reviewer_email !== set.reviewer_email) { const rp = await reviewerProblem(env, out.reviewer_email); if (rp) return err(400, rp); }
   const start = 'start_date' in out ? out.start_date : set.start_date, end = 'end_date' in out ? out.end_date : set.end_date;
   if (!datesInOrder(start, end)) return err(400, 'The end date is before the start date.');
   if ('status' in out && out.status !== set.status) out.archived_at = out.status === 'archived' ? now() : null;
@@ -374,7 +396,7 @@ async function updateAd(request: Request, env: Env, id: string, who: Who, ctx: E
   if ('campaign_end' in b) { sets.push('campaign_end = ?'); args.push(date(b.campaign_end)); }
   if (!sets.length) return err(400, 'Nothing to change.');
   await env.DB.prepare(`UPDATE ads SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...args, now(), id).run();
-  if (b.status === 'needs_changes') await notifyChanges(env, [id], who, ctx);
+  if (b.status !== ad.status && (b.status === 'needs_changes' || b.status === 'approved')) await reviewOutcome(env, [id], b.status, who, ctx);
   return json({ ok: true });
 }
 
@@ -394,14 +416,9 @@ async function bulkStatus(request: Request, env: Env, who: Who, ctx: ExecutionCo
   }
   const ts = now();
   await env.DB.batch(ids.map((id: string) => env.DB.prepare('UPDATE ads SET status = ?, updated_at = ? WHERE id = ?').bind(b.status, ts, id)));
-  if (b.status === 'needs_changes') await notifyChanges(env, ids, who, ctx);
+  // Tell the authors about the ads whose status actually changed (bell + email; src/review.ts).
+  if (b.status === 'needs_changes' || b.status === 'approved') await reviewOutcome(env, rows.filter((r) => r.status !== b.status).map((r) => r.id), b.status, who, ctx);
   return json({ ok: true, count: ids.length });
-}
-async function notifyChanges(env: Env, ids: string[], who: Who, ctx: ExecutionContext) {
-  const first = await env.DB.prepare('SELECT set_id, title, uploaded_by FROM ads WHERE id = ?').bind(ids[0]).first<any>();
-  if (!first) return;
-  await notify(env, [...(await editors(env)), first.uploaded_by], { kind: 'changes_requested', actor: who.email, setId: first.set_id, adId: ids.length === 1 ? ids[0] : null,
-    text: `${who.email.split('@')[0]} asked for changes on ${ids.length === 1 ? first.title : ids.length + ' ads'}.` }, ctx);
 }
 
 async function deleteAd(env: Env, id: string, who: Who) {
@@ -423,7 +440,7 @@ async function review(request: Request, env: Env, id: string, email: string, who
   if (v) await env.DB.prepare(`INSERT INTO reviews (ad_id, email, value, created_at) VALUES (?, ?, ?, ?)
       ON CONFLICT(ad_id, email) DO UPDATE SET value = excluded.value, created_at = excluded.created_at`).bind(id, email, v, now()).run();
   else await env.DB.prepare('DELETE FROM reviews WHERE ad_id = ? AND email = ?').bind(id, email).run();
-  if (v === -1) await notifyChanges(env, [id], who, ctx);
+  if (v === -1) await reviewOutcome(env, [id], 'needs_changes', who, ctx);
   const r = await env.DB.prepare('SELECT SUM(value = 1) AS up, SUM(value = -1) AS down FROM reviews WHERE ad_id = ?').bind(id).first<any>();
   return json({ up: r?.up || 0, down: r?.down || 0, mine: v });
 }
@@ -668,8 +685,8 @@ async function logRerender(request: Request, env: Env, setId: string, who: Who, 
   const count = Number(b.count) || 0;
   const uploaded = b.kind === 'upload';
   await log(env, who.email, uploaded ? 'ads_uploaded' : 'ads_rerendered', setId, { count, failed: Number(b.failed) || 0, changed: Array.isArray(b.changed) ? b.changed.slice(0, 40) : [] });
-  if (count) await notify(env, await editors(env), { kind: 'review_needed', actor: who.email, setId, adId: count === 1 && typeof b.adId === 'string' ? b.adId : null,
-    text: `${who.email.split('@')[0]} ${uploaded ? 'uploaded' : 'updated'} ${count === 1 ? 'an ad' : count + ' ads'}; ${count === 1 ? 'it needs' : 'they need'} review.` }, ctx);
+  // The campaign's reviewer (else every editor) is asked, in the bell and by email (src/review.ts).
+  if (count) await requestReview(env, setId, who.email, count, uploaded, count === 1 && typeof b.adId === 'string' && ID.test(b.adId) ? b.adId : null, ctx);
   return json({ ok: true });
 }
 
@@ -727,6 +744,8 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
     return err(404, 'Not found');
   }
   if (seg[0] === 'notifications') return inbox(request, env, email, seg[1]);
+  // The review queue across every campaign (editors), oldest first.
+  if (seg[0] === 'review' && seg.length === 1 && m === 'GET') return reviewQueue(env, who);
   // Campaigns are /api/sets (the table's name). Placements: /api/sets/<id>/placements[/<n>] (scoped), and the older
   // /api/sets/<id>/campaigns and /api/campaigns/<n>, which keep working.
   if (seg[0] === 'sets' && seg.length === 1) return m === 'POST' ? editor(() => createSet(request, env, who)) : listSets(env, who);
@@ -761,11 +780,24 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
   return err(404, 'Not found');
 }
 
+// The header the app sends with every API call (public/app.js api(), public/help.js). Same idea as the other portals'
+// X-Yondr-Feedback / X-Yondr-Assets / X-Yondr-Ops.
+const CSRF_HEADER = 'x-yondr-ads';
+function csrfOk(request: Request, env: Env, url: URL): boolean {
+  if (request.headers.get(CSRF_HEADER) !== '1') return false;
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  if (origin === url.origin) return true;
+  // Local development only (DEV_EMAIL is never set on a deployed Worker): any localhost port.
+  try { return !!env.DEV_EMAIL && ['localhost', '127.0.0.1'].includes(new URL(origin).hostname); } catch { return false; }
+}
+
 async function handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const email = await signedInEmail(request, env);
   // The staging twin's tools (test sign-in, reset, sample data, Outbox). A plain 404 in production: see src/staging.ts.
-  if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/')) return stagingRoute(request, env, url, email);
+  if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
+    return stagingRoute(request, env, url, email, { reminders: (days) => sendReminders(env, days) });
   if (!email) {
     // Pages go to the Yondr Google sign-in and come back; API calls and files get a 401.
     if ((request.method === 'GET' || request.method === 'HEAD') && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/files/'))
@@ -773,6 +805,11 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
     return new Response(`Sign-in required. Open ${url.origin} and sign in with your Yondr Google account.`, {
       status: 401, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   }
+  // CSRF: every change through the API needs the app's own header and must come from this site (the Origin the browser
+  // sends). A form or script on another site can't add the header without a CORS preflight, which this Worker never
+  // answers, so it gets a 403 before anything is read or written.
+  if (url.pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !csrfOk(request, env, url))
+    return err(403, 'This request was blocked: it didn’t come from the ad library itself. Reload the page and try again.');
   try {
     if (url.pathname.startsWith('/api/')) return await api(request, env, url.pathname.slice(5), email, ctx);
     if (url.pathname.startsWith('/files/')) {
@@ -793,5 +830,9 @@ export default {
     const res = await handle(request, env, ctx);
     // Staging only: the "STAGING · test data" ribbon on every page.
     return isStaging(env) ? withRibbon(res) : res;
+  },
+  // The daily review reminder ([triggers] in wrangler.toml, weekdays; staging has no crons: POST /__staging/reminders).
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(sendReminders(env).then((r) => console.log('review reminders', JSON.stringify(r))));
   },
 } satisfies ExportedHandler<Env>;

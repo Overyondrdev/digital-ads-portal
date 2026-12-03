@@ -185,7 +185,7 @@
 
   // ------------------------------------------------------------------ interactions
   function feedback(body) {
-    return fetch('/api/help/feedback', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    return fetch('/api/help/feedback', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-yondr-ads': '1' }, body: JSON.stringify(body) })
       .then(function (r) { if (!r.ok) throw new Error(); });
   }
   function wire(a) {

@@ -4,7 +4,7 @@
 // can't approve their own ad → delete keeps everything and an admin restores it → admin gives someone a role.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { CAMPAIGN, P, campaign, pageAs } from './helpers.mjs';
+import { CAMPAIGN, P, campaign, pageAs, W } from './helpers.mjs';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -101,16 +101,16 @@ test('with “a different person must approve” on, editors can’t approve the
   // Eddie asks for changes on his upload (allowed), then can't approve it: the queue's Approve is disabled, the API says 403.
   const eddie = await pageAs(browser, P.editor);
   const r = eddie.context().request;
-  expect((await r.patch('/api/ads/' + uploadedId, { data: { status: 'in_review' } })).status()).toBe(200);
+  expect((await r.patch('/api/ads/' + uploadedId, { headers: W, data: { status: 'in_review' } })).status()).toBe(200);
   await eddie.goto(`/c/${CAMPAIGN}/ads`);
   await eddie.getByRole('button', { name: /^Review \(1\)$/ }).click();
   await expect(eddie.locator('[data-form]').getByRole('button', { name: /Approve/ })).toBeDisabled();
   await expect(eddie.getByText('You uploaded or last edited this ad, so another editor needs to approve it.')).toBeVisible();
-  expect((await r.patch('/api/ads/' + uploadedId, { data: { status: 'approved' } })).status()).toBe(403);
+  expect((await r.patch('/api/ads/' + uploadedId, { headers: W, data: { status: 'approved' } })).status()).toBe(403);
   await eddie.context().close();
 
   const erin = await pageAs(browser, P.editor2);
-  expect((await erin.context().request.patch('/api/ads/' + uploadedId, { data: { status: 'approved' } })).status()).toBe(200);
+  expect((await erin.context().request.patch('/api/ads/' + uploadedId, { headers: W, data: { status: 'approved' } })).status()).toBe(200);
   await erin.context().close();
 
   await admin.reload();

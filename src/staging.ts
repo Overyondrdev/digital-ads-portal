@@ -14,7 +14,9 @@
 //   - POST /__staging/reset (CI key): empties the staging database and file bucket, then recreates the test people.
 //   - POST /__staging/fixture (CI key): loads sample campaigns, ads and files (scripts/seed-staging.mjs builds them
 //     from seed/), so the tests and people trying changes have real ads to work with.
-//   - Nothing leaves staging: Slack messages are kept in the Outbox (/__staging/outbox) instead of being posted.
+//   - Nothing leaves staging: Slack messages and emails are kept in the Outbox (/__staging/outbox) instead of being sent.
+//   - POST /__staging/reminders (CI key): runs the daily review reminder now (staging has no crons); {days} overrides
+//     "waiting longer than" so freshly loaded sample ads count.
 //   - A "STAGING · test data" ribbon on every page.
 
 import { owners } from './roles';
@@ -111,11 +113,11 @@ export async function stagingTables(env: StagingEnv) {
   tablesReady = true;
 }
 
-/** Staging: keep the Slack message in the Outbox instead of posting it. */
-export async function captureMessage(env: StagingEnv, kind: string, text: string, link: string) {
+/** Staging: keep the Slack message or email in the Outbox instead of sending it. */
+export async function captureMessage(env: StagingEnv, kind: string, text: string, link: string, channel: 'slack' | 'email' = 'slack') {
   await stagingTables(env);
   await env.DB.prepare('INSERT INTO staging_outbox (created_at, kind, channel, text, link) VALUES (?, ?, ?, ?, ?)')
-    .bind(new Date().toISOString(), kind, 'slack', text.slice(0, 2000), link.slice(0, 500)).run();
+    .bind(new Date().toISOString(), kind, channel, text.slice(0, 4000), link.slice(0, 500)).run();
 }
 
 // ------------------------------------------------------------------ reset and sample data
@@ -231,7 +233,8 @@ export async function withRibbon(res: Response): Promise<Response> {
 const testCookie = (value: string, maxAge: number) => `${TEST_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 
 /** Every /__staging/ path. `signedIn` is who is signed in (test or real person), or null. Returns 404 in production. */
-export async function stagingRoute(request: Request, env: StagingEnv, url: URL, signedIn: string | null): Promise<Response> {
+export async function stagingRoute(request: Request, env: StagingEnv, url: URL, signedIn: string | null,
+  hooks: { reminders?: (days?: number) => Promise<unknown> } = {}): Promise<Response> {
   if (!isStaging(env)) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   await stagingTables(env);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -262,6 +265,13 @@ export async function stagingRoute(request: Request, env: StagingEnv, url: URL, 
     try { return json({ ok: true, ...(await loadFixture(request, env)) }); } catch (e) { return json({ error: (e as Error).message }, 400); }
   }
 
+  if (path === '/__staging/reminders' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b: any = await request.json().catch(() => ({}));
+    const days = Number.isInteger(b.days) && b.days >= 0 && b.days <= 30 ? b.days : undefined;
+    return json({ ok: true, ...((await hooks.reminders?.(days)) as object) });
+  }
+
   // ---- Everything else needs a sign-in (real or test), like the rest of the ad library.
   if (!signedIn)
     return method === 'GET' && !path.endsWith('.json')
@@ -274,8 +284,8 @@ export async function stagingRoute(request: Request, env: StagingEnv, url: URL, 
   }
   if (path === '/__staging/outbox' && method === 'GET') {
     const { results } = await env.DB.prepare('SELECT id, created_at, kind, channel, text, link FROM staging_outbox ORDER BY id DESC LIMIT 100').all<any>();
-    return page('Outbox', `<h1>Outbox</h1><p>Every Slack message the staging ad library would have posted. Nothing here was sent; the newest 100
-are shown. (The live ad library has no email; its bell notifications are in the app as usual.) The outbox is emptied when staging is reset.</p>${
+    return page('Outbox', `<h1>Outbox</h1><p>Every email and Slack message the staging ad library would have sent. Nothing here was sent; the newest 100
+are shown. (Bell notifications are in the app as usual.) The outbox is emptied when staging is reset.</p>${
       results.length
         ? results.map((m) => `<div class="card"><div class="muted">${esc(m.created_at.replace('T', ' ').slice(0, 19))} UTC · ${esc(m.channel)} · ${esc(m.kind)}</div>
 <pre>${esc(m.text)}</pre>${m.link ? `<div class="muted">Link: ${esc(m.link)}</div>` : ''}</div>`).join('')
@@ -313,7 +323,7 @@ are shown. (The live ad library has no email; its bell notifications are in the 
     const acting = !!(await stagingTestUser(request, env));
     return page('Staging tools', `<h1>Staging: ad library</h1>
 <p>This is the <strong>staging twin</strong> of the ad library: the next version of the code, with fictional people and sample campaigns.
-Try changes here before they go live. Nothing you do here touches the live ad library, and nothing is posted to Slack (it goes to the <a href="/__staging/outbox">Outbox</a>).</p>
+Try changes here before they go live. Nothing you do here touches the live ad library, and no email or Slack message is sent (they go to the <a href="/__staging/outbox">Outbox</a>).</p>
 <p class="muted">You are signed in as <strong>${esc(signedIn)}</strong>${acting ? ' (a staging test person)' : ''}.</p>
 ${acting ? `<form method="post" action="/__staging/test-logout"><button type="submit" class="alt">Stop acting as ${esc(signedIn)}</button></form>` : ''}
 ${owner
