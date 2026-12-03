@@ -20,6 +20,8 @@ export async function outbox(page) {
   return (await res.json()).items;
 }
 const proxy = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
+// E2E_CHROME=/path/to/chrome uses an installed Chrome instead of Playwright's download (e.g. in a Claude cloud session).
+export const launch = process.env.E2E_CHROME ? { launchOptions: { executablePath: process.env.E2E_CHROME } } : {};
 
 /** An API client outside any browser (setup, signed-out checks). */
 export const api = () => pwRequest.newContext({ baseURL: BASE, ...proxy });
@@ -32,9 +34,9 @@ export async function signInAs(context, email) {
 }
 
 /** A new page signed in as this person (the staging reset marks their tour as seen). */
-export async function pageAs(browser, email) {
+export async function pageAs(browser, email, { viewport = { width: 1280, height: 900 }, ...opts } = {}) {
   // Contexts made by hand don't get the config's `use` options, so pass them here.
-  const context = await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 900 }, acceptDownloads: true, ...proxy });
+  const context = await browser.newContext({ baseURL: BASE, viewport, acceptDownloads: true, ...proxy, ...opts });
   await signInAs(context, email);
   const page = await context.newPage();
   page.on('dialog', (d) => d.accept()); // confirm() before deleting

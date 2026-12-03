@@ -258,9 +258,20 @@ Every change goes to staging first: deploy it there, run the end-to-end tests, l
 
 ```sh
 npm run deploy:staging                              # staging migrations, the staging Worker, then starts the e2e run
-STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journeys + permission checks (empties staging first)
+STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journeys, permission and layout checks (empties staging first)
 STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and load the sample campaigns
 ```
+
+**Layout check** (`e2e/layout.mjs`, the shared helper from overyondr-website-v1 `scripts/layout.mjs`, run by `e2e/layout.spec.mjs` for the viewer,
+editor and admin at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a screenshot
+of each page): Campaigns, every campaign tab, the ads grid and matrix, an ad's details, the text editor, the review
+queue, People, help and the tour's first steps. It fails on horizontal scroll; text on an ad preview, image or svg in the
+same card (`.card`, `.ccard`, `.thumb`, `.rq-row`, `.file`…; the selection checkbox is an overlay on purpose); a heading,
+label, button or link clipped without an ellipsis (text in a scroll box counts as reachable, line-clamped text only as far as it shows); and anything to press or
+read in the strip at the right edge where the feedback tab sits. It measures boxes, not pixels. The rule behind it
+(handbook 13): previews and text never overlap, and pages leave room for the feedback tab (`--tab-room` in
+`public/app.css`: 52px, 40px on phones). `E2E_CHROME=/usr/bin/google-chrome` uses an installed Chrome (Claude cloud
+sessions, with `NODE_USE_ENV_PROXY=1`).
 
 **Test sign-in (staging only).** A test session is an ordinary Yondr session token in its own cookie,
 `yondr_test_session`, signed with a staging-only key pair: the public key is `STAGING_TEST_JWK` in `[env.staging.vars]`,

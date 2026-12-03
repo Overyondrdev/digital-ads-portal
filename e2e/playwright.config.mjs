@@ -2,8 +2,9 @@
 //   STAGING_TEST_SESSION_KEY=... npm run e2e:staging
 // The key is a staging CI key (README "Staging"). global-setup.mjs empties staging and loads the sample campaigns first,
 // so every run starts from the same state. Traces are off: they would record the test sessions.
+// E2E_CHROME=/path/to/chrome uses an installed Chrome instead of Playwright's download (e.g. in a Claude cloud session).
 import { defineConfig } from '@playwright/test';
-import { BASE } from './helpers.mjs';
+import { BASE, launch } from './helpers.mjs';
 
 export default defineConfig({
   testDir: '.',
@@ -21,6 +22,7 @@ export default defineConfig({
     video: 'off',
     screenshot: 'off',
     viewport: { width: 1280, height: 900 },
+    ...launch,
     // Inside a Claude cloud session, browser traffic must go through the session's proxy; CI has none.
     ...(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {}),
   },
