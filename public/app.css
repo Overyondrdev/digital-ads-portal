@@ -18,7 +18,11 @@
   --yondr-font-text: 'Inter Tight', Arial, sans-serif;
   --yondr-radius: 16px;
   --ease: cubic-bezier(.2, .7, .2, 1);
+  /* Room at the right edge for the feedback tab (handbook 13: nothing to read or press under it). The tab is
+     ~40px wide (~32px on phones); .wrap keeps this much space on the right until the page's own margin is wider. */
+  --tab-room: 52px;
 }
+@media (max-width: 480px) { :root { --tab-room: 40px; } }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; }
 /* --top-h is the sticky header's height (app.js/help.js measure it; these are fallbacks), so anchors and focus land below it. */
@@ -32,7 +36,8 @@ body {
 a { color: inherit; }
 :focus-visible { outline: 3px solid var(--yondr-forest); outline-offset: 2px; border-radius: 6px; }
 .dark :focus-visible { outline-color: var(--yondr-lichen); }
-.wrap { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+.wrap { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px;
+        padding-right: max(24px, calc(var(--tab-room) - max(0px, (100% - 1200px) / 2))); }
 .skip { position: absolute; left: -9999px; top: 8px; background: var(--yondr-forest); color: var(--yondr-offwhite); padding: 8px 14px; border-radius: 8px; font-weight: 700; z-index: 10; }
 .skip:focus { left: 16px; }
 .eyebrow { margin: 0 0 16px; text-wrap: balance; font: 600 13px/1.4 var(--yondr-font-text); letter-spacing: .14em; text-transform: uppercase; color: var(--yondr-moss); }
@@ -662,8 +667,9 @@ dialog.sheet.wide { width: min(980px, calc(100vw - 32px)); }
 /* Files */
 .files { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; }
 .file { display: flex; flex-direction: column; background: #fff; border: 1.5px solid var(--yondr-mist); border-radius: 14px; overflow: hidden; }
-.file-prev { display: grid; place-items: center; height: 150px; background: var(--yondr-mist); color: var(--yondr-moss); }
-.file-prev img { width: 100%; height: 100%; object-fit: cover; }
+/* The preview keeps to its own box (a tall image used to spill over the name and buttons below it). */
+.file-prev { position: relative; flex: none; overflow: hidden; display: grid; place-items: center; height: 150px; background: var(--yondr-mist); color: var(--yondr-moss); }
+.file-prev img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .file-prev img.contain { object-fit: contain; padding: 10px; }
 .file-prev:focus-visible { outline-offset: -3px; }
 .file-meta { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px 0; font-size: 13px; color: var(--yondr-moss); }
