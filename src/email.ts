@@ -28,7 +28,11 @@ export interface Mail {
 
 export const RESEND_API = 'https://api.resend.com/emails/batch';
 export const PORTAL = 'https://ads.overyondrdev.com';
-export const appUrl = (env: { APP_URL?: string }) => (env.APP_URL || PORTAL).replace(/\/+$/, '');
+export function appUrl(env: { APP_URL?: string }) {
+  let u = env.APP_URL || PORTAL;
+  while (u.endsWith('/')) u = u.slice(0, -1);   // no trailing slash (a loop, not a regex: CodeQL)
+  return u;
+}
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const name = (email: string) => { const n = email.split('@')[0].split(/[._-]/)[0]; return n.charAt(0).toUpperCase() + n.slice(1); };
