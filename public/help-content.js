@@ -28,9 +28,9 @@ window.YONDR_HELP = {
     { id: 'roles', section: 'start', roles: 'all', title: 'Viewer, editor and admin: what you can do', keys: 'permissions role access rights what can i do',
       body: `<p>Your role is shown next to your email at the top right.</p>
 <table><thead><tr><th>Role</th><th>Can</th></tr></thead><tbody>
-<tr><td><span class="badge">Viewer</span></td><td>Browse every ad, download them (one, a selection or all), copy the ad text, comment and suggest changes. Everyone starts as a viewer.</td></tr>
+<tr><td><span class="badge">Viewer</span></td><td>Browse <b>approved</b> ads, download them (one, a selection or all), copy the ad text, comment and suggest changes. Everyone starts as a viewer. Ads still in review or needing changes only appear once an editor approves them.</td></tr>
 <tr><td><span class="badge editor">Editor</span></td><td>Everything viewers can do, plus create, edit and archive campaigns, edit every piece of text on the ads: headlines, taglines, descriptions, the stat, the button and the source line (the ads re-render), upload ads and files, replace files, set status and run dates, approve, and log placements.</td></tr>
-<tr><td><span class="badge admin">Admin</span></td><td>Everything editors can do, plus give people roles on the People page and delete any ad, file or placement.</td></tr></tbody></table>
+<tr><td><span class="badge admin">Admin</span></td><td>Everything editors can do, plus give people roles on the People page, set how reviews work, delete any ad, file or placement, and restore deleted ones.</td></tr></tbody></table>
 <p>Need more access? Ask an admin (listed at the bottom of every help page).</p>` },
     { id: 'tour', section: 'start', roles: 'all', title: 'Taking the tour again', keys: 'tutorial walkthrough onboarding intro guide',
       body: `<p>The tour runs on your first visit, and again (shorter) when your role changes, to show what’s new for you.</p>
@@ -66,7 +66,7 @@ window.YONDR_HELP = {
     { id: 'filters', section: 'find', roles: 'all', title: 'Searching and filtering ads', keys: 'filter search find size headline status group sort',
       body: `<p>The bar above the ads narrows the library:</p>
 <ul><li><b>Search</b>: type words from the headline, a size (“728”), a version (“motion”) or a status. Every word must match.</li><li><b>Show</b>: all, pouch stills, in-use stills or motion.</li><li><b>Size</b>: pick one or more sizes; the small shapes show each size’s proportions.</li><li><b>Headline</b>, <b>Status</b> and <b>Group by</b> (size or headline).</li></ul>
-<p>Viewers see <b>approved</b> ads by default; editors see everything but archived. Your filters are remembered next time. <b>Clear filters</b> resets them.</p>` },
+<p>Viewers see <b>approved</b> ads only; editors see everything but archived by default. Your filters are remembered next time. <b>Clear filters</b> resets them.</p>` },
     { id: 'matrix', section: 'find', roles: 'all', title: 'The matrix view', keys: 'matrix table overview grid view all at once compare',
       body: `<p>Choose <b>Matrix</b> next to the search box to see the whole campaign on one screen: headlines down the side, sizes across the top, one version at a time (pick pouch, in use or motion above the table). The dot on each ad shows its status. Click any ad to open it; motion ads play in place.</p>` },
     { id: 'ad-details', section: 'find', roles: 'all', title: 'An ad’s details', keys: 'open ad preview zoom full size details page next previous',
@@ -74,7 +74,7 @@ window.YONDR_HELP = {
 <p>Use <kbd>←</kbd> <kbd>→</kbd> to move to the previous or next ad, and <kbd>Esc</kbd> to close.</p>` },
     { id: 'statuses', section: 'find', roles: 'all', title: 'What the statuses mean', keys: 'status in review approved needs changes archived',
       body: `<ul><li><b>In review</b>: new or just changed, waiting for a check. Edited ads go back to this automatically.</li><li><b>Approved</b>: ready to run.</li><li><b>Needs changes</b>: someone asked for a fix.</li><li><b>Archived</b>: kept but hidden from the library.</li></ul>
-<p>Use approved ads in campaigns. Viewers see approved ads by default; ads in review show a “Not approved yet” note. <span class="badge editor">Editors</span> set statuses in an ad’s details, with the <a href="#review-queue">review queue</a>, or for several ads at once from the selection bar.</p>` },
+<p>Use approved ads in campaigns. Viewers only see approved ads. <span class="badge editor">Editors</span> set statuses in an ad’s details, with the <a href="#review-queue">review queue</a>, or for several ads at once from the selection bar.</p>` },
     { id: 'badges', section: 'find', roles: 'all', title: 'Badges on ad cards', keys: 'icons pills tick pencil comment own copy campaign red size',
       body: `<ul><li><b>Status</b> (In review, Approved…).</li><li><b>✓ 2</b>: two people approved it. <b>✎ 1</b>: one asked for changes.</li><li><b>💬 3</b>: three comments.</li><li><b>In 2 placements</b>: it’s logged in two placements.</li><li><b>Own copy</b>: this ad’s text differs from the rest of its campaign (see <a href="#own-copy">Own copy</a>).</li><li>A <b>red file size</b> means the file is over 150 KB.</li></ul>` },
     { id: 'motion', section: 'find', roles: 'all', title: 'Motion ads', keys: 'animated gif animation length loop replay plays twice 30 seconds',
@@ -106,7 +106,7 @@ window.YONDR_HELP = {
       body: `<p>The <b>Copy &amp; specs</b> tab has the headlines, long headline, descriptions and call to action, each with a copy button and its Google Ads character count (30 for headlines, 90 for descriptions). <b>Copy all as text</b> copies the lot. It also lists the specs.</p>` },
     { id: 'source-images', section: 'download', roles: 'all', title: 'Files: source images and supporting files', keys: 'files photo pouch cut out png pdf brief original image assets source upload add',
       body: `<p>Each campaign’s <b>Files</b> tab has its source images (for the Harvard ads: the pouch cut-out and the photos) and any other supporting files, such as a brief or logos, for making other formats. Click one to open it, or <b>Download</b>.</p>
-<p><span class="badge editor">Editors</span> choose <b>Add files</b> to add JPEG, PNG, GIF, WebP or PDF files (up to 20 MB each). Whoever added a file, or an admin, can delete it.</p>` },
+<p><span class="badge editor">Editors</span> choose <b>Add files</b> to add JPEG, PNG, GIF, WebP or PDF files (up to 20 MB each). Whoever added a file, or an admin, can delete it; an admin can restore it.</p>` },
     { id: 'click-through', section: 'download', roles: 'all', title: 'Where do clicks go?', keys: 'click through landing page url link destination utm tracking',
       body: `<p>The ads themselves don’t contain a link. The ads team sets the click-through URL (and any tracking) in each ad platform when they set up the campaign.</p>` },
     { id: 'platforms', section: 'download', roles: 'all', title: 'Using the ads in ad platforms', keys: 'google ads dv360 linkedin meta upload platform image ads',
@@ -126,7 +126,8 @@ window.YONDR_HELP = {
       body: `<p><b>Review (n)</b> next to the search box steps through every ad in review, one at a time, at full size. Press <kbd>A</kbd> to approve, <kbd>N</kbd> for needs changes (add a note and it’s posted as a comment), <kbd>→</kbd> to skip and <kbd>←</kbd> to go back.</p>
 <p>To approve several at once, select them and choose <b>✓ Approve</b> in the bar at the bottom (or <b>Set status…</b> for any other status).</p>` },
     { id: 'review', section: 'feedback', roles: 'editor', title: 'Approving an ad or asking for changes', keys: 'approve review needs changes sign off',
-      body: `<p>In an ad’s details, under <b>Review</b>, choose <b>✓ Approve</b> or <b>✎ Needs changes</b>. Click again to take it back. The card shows how many people chose each. To make it official, set the ad’s <a href="#status-dates">status</a> too.</p>` },
+      body: `<p>In an ad’s details, under <b>Review</b>, choose <b>✓ Approve</b> or <b>✎ Needs changes</b>. Click again to take it back. The card shows how many people chose each. To make it official, set the ad’s <a href="#status-dates">status</a> too.</p>
+<p>If an admin has turned on <b>A different person must approve each ad</b>, you can’t approve an ad you uploaded or last edited (copy edits, re-renders and replaced files count): another editor approves it, and uploads can’t start as Approved.</p>` },
 
     // ------------------------------------------------------------------ Editing (editors)
     { id: 'edit-ad', section: 'edit', roles: 'editor', title: 'Editing an ad’s text', keys: 'edit change headline tagline button cta description wording text',
@@ -157,7 +158,7 @@ window.YONDR_HELP = {
       body: `<p>In an ad’s details, under <b>Status &amp; dates</b>, set the status, title and the dates it runs, then <b>Save</b>. To set the status of several ads, select them and use <b>Set status…</b> in the bar at the bottom.</p>` },
     { id: 'archive-delete', section: 'edit', roles: 'editor', title: 'Archiving or deleting an ad', keys: 'archive delete remove hide',
       body: `<p><b>Archive</b> (set the status to Archived) hides an ad but keeps it, with its comments and history. Prefer this.</p>
-<p><b>Delete ad</b> removes it and its file for everyone. Only the person who uploaded it, or an admin, can delete.</p>` },
+<p><b>Delete ad</b> hides it from everyone. Nothing is erased: its file, comments, reviews and downloads are kept, and an admin can restore it from <b>People → Deleted items</b>. Only the person who uploaded it, or an admin, can delete.</p>` },
 
     // ------------------------------------------------------------------ Placements (optional)
     { id: 'placements', section: 'placements', roles: 'all', title: 'What placements are', keys: 'placement track where running channel google linkedin flight media plan',
@@ -172,12 +173,16 @@ window.YONDR_HELP = {
     { id: 'placement-export', section: 'placements', roles: 'all', title: 'Exporting placements to CSV', keys: 'export csv spreadsheet report excel',
       body: `<p><b>Export CSV</b> on the Placements tab downloads the campaign’s placements with their ads, one row per ad, for spreadsheets and reports.</p>` },
     { id: 'placement-delete', section: 'placements', roles: 'editor', title: 'Changing or deleting a placement', keys: 'edit placement status delete placement',
-      body: `<p>Open the placement to change its status from the menu, or choose <b>Edit details</b>. <b>Delete placement</b> (for whoever added it, or an admin) removes the placement but keeps the ads.</p>` },
+      body: `<p>Open the placement to change its status from the menu, or choose <b>Edit details</b>. <b>Delete placement</b> (for whoever added it, or an admin) hides the placement but keeps the ads; an admin can restore it from <b>People → Deleted items</b>.</p>` },
 
     // ------------------------------------------------------------------ Admin
     { id: 'people', section: 'admin', roles: 'admin', title: 'Giving people roles', keys: 'people permissions access add user promote editor admin viewer remove name search directory',
       body: `<ol><li>Choose <b>People</b> at the top right of the library.</li><li>Under <b>Give someone access</b>, start typing their name (or @overyondr.com email), pick them from the list, pick a role and choose <b>Save</b>. Or change anyone’s role from the list.</li></ol>
 <p>They don’t need to have visited first. Next time they sign in, a short tour shows them what they can now do. Setting someone back to viewer removes their extra access.</p>` },
+    { id: 'review-setting', section: 'admin', roles: 'admin', title: 'How reviews work (a different person must approve)', keys: 'setting separate reviewer four eyes approve own self approval process',
+      body: `<p>On the People page, <b>How reviews work</b> has one setting: <b>A different person must approve each ad</b>. Off (the default), any editor can approve any ad. On, nobody can approve an ad they uploaded or last edited, and uploads can’t start as Approved: another editor approves them. The change is logged under Recent changes.</p>` },
+    { id: 'deleted-items', section: 'admin', roles: 'admin', title: 'Deleted items and restoring them', keys: 'deleted restore undo bring back archive trash bin recover',
+      body: `<p>Deleting an ad, a supporting file or a placement hides it from everyone but admins; nothing is erased. <b>People → Deleted items</b> lists them (who deleted what, when, in which campaign) with <b>Restore</b>, which puts the item back exactly as it was, with its file, comments, reviews and placement links. Archived campaigns are listed there too: open one to restore it.</p>` },
     { id: 'owners', section: 'admin', roles: 'admin', title: 'Owners', keys: 'owner configuration cannot change',
       body: `<p>Owners are set in the portal’s configuration, are always admins, and can’t be changed from the People page. Admins can’t change their own role either, so there’s always someone who can.</p>` },
     { id: 'activity', section: 'admin', roles: 'admin', title: 'Recent changes and help feedback', keys: 'activity log history audit feedback helpful',

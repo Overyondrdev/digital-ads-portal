@@ -24,7 +24,7 @@
       { go: 'home', sel: '[data-new-campaign]', title: 'Start a new campaign', text: 'Give it a name, dates, an owner and links, then upload its ads. When it’s over, archive it: nothing is deleted.' },
     ],
     admin: [
-      { sel: '[data-people-link]', title: 'Give people access', text: 'On People, type a name to find someone and make them a viewer, editor or admin. The bell keeps everyone posted on suggestions and reviews.' },
+      { sel: '[data-people-link]', title: 'Give people access', text: 'On People, type a name to find someone and make them a viewer, editor or admin. There you also set how reviews work and restore anything that was deleted.' },
     ],
   };
   var NEW_TITLE = { editor: 'You’re now an editor', admin: 'You’re now an admin' };

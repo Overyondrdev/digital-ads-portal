@@ -16,10 +16,17 @@
     "pull-copy": "node scripts/pull-copy.mjs --remote",
     "typecheck": "tsc -p tsconfig.json",
     "check": "node scripts/check.mjs",
-    "fields": "node generator/fields.mjs"
+    "fields": "node generator/fields.mjs",
+    "migrate:staging": "wrangler -c wrangler.toml d1 migrations apply yondr-ad-portal-db-staging --remote --env staging",
+    "deploy:staging": "wrangler -c wrangler.toml d1 migrations apply yondr-ad-portal-db-staging --remote --env staging && wrangler -c wrangler.toml deploy --env staging && node scripts/after-staging-deploy.mjs",
+    "seed:staging": "node scripts/seed-staging.mjs",
+    "e2e:staging": "playwright test --config e2e/playwright.config.mjs",
+    "check:staging": "node scripts/check-staging.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261125.1",
+    "@playwright/test": "^1.63.0",
     "typescript": "^7.0.2",
     "wrangler": "^4.166.0"
   },

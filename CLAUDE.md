@@ -17,13 +17,25 @@ display ads; editors' copy changes re-render the ads in the browser. README.md d
   That file is a **copy** of `overyondr-website-v1/auth/src/session.js` and must stay identical: never edit it here.
 
 ## How to ship a change
-1. Branch from `main`. `npm ci` (first time), make the change, `npm run check` (types, script syntax, ad sizes).
-2. Push, open a PR with `.github/pull_request_template.md`, wait for **CI**, squash-merge.
-3. Check ads.overyondrdev.com once Workers Builds has deployed.
+1. Branch from `main`. `npm ci` (first time), make the change, `npm run check` (types, script syntax, staging guard
+   rails, ad sizes) and `npm test` (unit tests through the real Worker).
+2. **Staging first:** `npm run deploy:staging`, then `npm run e2e:staging` (README "Staging"); the owner tries it on
+   https://staging-ads.overyondrdev.com before it goes live.
+3. Push, open a PR with `.github/pull_request_template.md`, wait for **CI**, squash-merge.
+4. Check ads.overyondrdev.com once Workers Builds has deployed, then deploy `main` to staging again.
 Never force-push `main`. Never commit `node_modules/`, `dist/`, `.wrangler/`, `.dev.vars` or secrets.
 
 ## Rules
 - The API enforces roles (`src/roles.ts`); the UI only hides. Every write goes through the `editor()` guard.
+- Viewers only ever receive approved ads: any new query on `ads` uses `visibleAds(who)` (`src/index.ts`), and files go
+  through `fileAllowed()`. Nothing is hard-deleted: "delete" sets `removed_at` (admins restore). Never `DELETE FROM`
+  ads, set_files or campaigns, and never delete R2 objects in production code.
+- Process rules that the owner may want to change are settings (`src/settings.ts`: a default plus an admin choice in
+  D1), not constants.
+- **Staging** (`src/staging.ts`): everything staging-only is behind `STAGING = "1"`, which only `[env.staging]` in
+  `wrangler.toml` may set; `npm run check:staging` fails if `STAGING`/`STAGING_TEST_JWK` reach the production config.
+  Staging never posts to Slack (Outbox) and holds fictional people only (`src/test-people.js`). Never copy production
+  data to staging.
 - Person fields use the shared directory picker (overyondr-website-v1 docs/PLATFORM.md §8): `data-people` on the input.
 - D1 schema changes are new files in `migrations/` (never edit an applied one) and must be safe to apply before the new
   code is live, because Workers Builds applies them first.

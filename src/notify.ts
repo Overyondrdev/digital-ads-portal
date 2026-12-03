@@ -2,8 +2,11 @@
 // Slack: set the secret SLACK_WEBHOOK_URL (an incoming-webhook URL for the channel) with
 //   npx wrangler -c wrangler.toml secret put SLACK_WEBHOOK_URL
 // Without it, notifications are in-app only.
+// Staging twin (STAGING = "1"): nothing is posted. Each Slack message is kept in the staging Outbox instead (src/staging.ts).
 
-export interface NotifyEnv { DB: D1Database; SLACK_WEBHOOK_URL?: string; OWNER_EMAILS?: string }
+import { captureMessage, isStaging, type StagingEnv } from './staging';
+
+export interface NotifyEnv { DB: D1Database; SLACK_WEBHOOK_URL?: string; OWNER_EMAILS?: string; STAGING?: string }
 export interface Note { kind: string; actor: string; setId?: string | null; adId?: string | null; text: string }
 
 const now = () => new Date().toISOString();
@@ -26,8 +29,10 @@ export async function notify(env: NotifyEnv, to: string[], n: Note, ctx?: Execut
       env.DB.prepare('INSERT INTO notifications (email, kind, actor, set_id, ad_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .bind(email, n.kind, n.actor, n.setId ?? null, n.adId ?? null, n.text.slice(0, 500), ts)));
   }
-  if (env.SLACK_WEBHOOK_URL) {
-    const link = n.setId ? `${PORTAL}/c/${n.setId}/ads${n.adId ? '#ad=' + n.adId : ''}` : n.adId ? `${PORTAL}/#ad=${n.adId}` : PORTAL;
+  const link = n.setId ? `${PORTAL}/c/${n.setId}/ads${n.adId ? '#ad=' + n.adId : ''}` : n.adId ? `${PORTAL}/#ad=${n.adId}` : PORTAL;
+  if (isStaging(env)) {
+    await captureMessage(env as unknown as StagingEnv, n.kind, n.text, link);
+  } else if (env.SLACK_WEBHOOK_URL) {
     const post = fetch(env.SLACK_WEBHOOK_URL, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: `${n.text} <${link}|Open in the ad library>` }) }).catch(() => {});
     if (ctx) ctx.waitUntil(post); else await post;

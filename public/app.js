@@ -23,6 +23,11 @@
   var D = null;            // current campaign: { set, ads, files, campaigns (placements), activity, comments, me }
   var M = null;            // view model built from D
   var me = null;
+  // Process settings (src/settings.ts), from /api/me: e.g. separate_reviewer = a different person must approve each ad.
+  var settings = {};
+  // Did I upload this ad or make its current file? (With separate_reviewer on, someone else must approve it.)
+  function mine(c) { return !!me && (c.uploadedBy === me || !!(c.meta && c.meta.rerenderedBy === me)); }
+  function mayApprove(c) { return !settings.separate_reviewer || !mine(c) || c.status === 'approved'; }
   var role = 'viewer';      // viewer | editor | admin (src/roles.ts); the API enforces it, the UI just hides what you can't do
   var ROLE_NAMES = { viewer: 'Viewer', editor: 'Editor', admin: 'Admin' };
   function isEditor() { return role === 'editor' || role === 'admin'; }
@@ -307,7 +312,7 @@
         h('span', { class: 'status-approved', style: 'flex-grow:' + approved }), h('span', { class: 'status-in_review', style: 'flex-grow:' + inReview }), h('span', { class: 'status-needs_changes', style: 'flex-grow:' + changes })]) : null,
       total ? h('ul', { class: 'ov-legends' }, [part(approved, 'approved', 'approved', 'approved'), part(inReview, 'in_review', 'in review', 'in_review'), part(changes, 'needs_changes', 'need changes', 'needs_changes')]) : null,
       isEditor() && inReview ? h('button', { type: 'button', class: 'btn forest sm', onclick: reviewQueue }, ['Review ' + plural(inReview, 'ad'), svg('arrow')]) : null,
-      !isEditor() && total && !approved ? h('p', { class: 'hint', text: 'Nothing is approved yet. You can look at the ads in review, but check with an editor before using one.' }) : null,
+      !isEditor() && !approved ? h('p', { class: 'hint', text: 'Nothing is approved yet. Ads appear here once an editor approves them.' }) : null,
     ]));
     // About: dates, owner, links.
     var links = [[s.study_url, 'Reference'], [s.release_url, 'Second reference']].filter(function (l) { return l[0]; });
@@ -360,6 +365,11 @@
       case 'placement_deleted': return who + ' removed the placement “' + (d.name || '') + '”';
       case 'file_uploaded': return who + ' added the file “' + (d.name || '') + '”';
       case 'file_deleted': return who + ' removed the file “' + (d.name || '') + '”';
+      case 'ad_deleted': return who + ' deleted the ad “' + (d.title || '') + '”';
+      case 'ad_restored': return who + ' restored the ad “' + (d.name || '') + '”';
+      case 'file_restored': return who + ' restored the file “' + (d.name || '') + '”';
+      case 'placement_restored': return who + ' restored the placement “' + (d.name || '') + '”';
+      case 'setting_changed': return who + ' turned ' + (d.value ? 'on' : 'off') + ' “' + (d.setting === 'separate_reviewer' ? 'A different person must approve each ad' : d.setting) + '”';
       default: return who + ' ' + String(a.action).replace(/_/g, ' ');
     }
   }
@@ -481,6 +491,10 @@
     var list = visible();
     if (!list.length) {
       var waiting = f.status === 'approved' && M.ads.some(function (a) { return a.status === 'in_review'; }) && !M.ads.some(function (a) { return a.status === 'approved'; });
+      if (!isEditor() && !M.ads.length) {
+        grid.appendChild(h('div', { class: 'empty' }, [h('h3', { text: 'No approved ads yet' }), h('p', { text: 'Ads appear here once an editor approves them.' })]));
+        return;
+      }
       grid.appendChild(h('div', { class: 'empty' }, waiting
         ? [h('h3', { text: 'No approved ads yet' }), h('p', { text: 'These ads are still being reviewed and may change. You can look at them, but check with an editor before using one.' }),
           h('button', { type: 'button', class: 'btn line', style: 'margin-top:14px', text: 'Show ads in review', onclick: function () { setF('status', 'active'); } })]
@@ -577,6 +591,7 @@
     dlg.classList.add('wide');
     var act = function (status) {
       var c = queue[i], note = body.querySelector('.rq-note');
+      if (status === 'approved' && !mayApprove(c)) return toast('You uploaded or last edited this ad, so another editor needs to approve it.');
       var reqs = [api('ads/' + c.id, { method: 'PATCH', body: { status: status } }), api('ads/' + c.id + '/review', { method: 'POST', body: { value: status === 'approved' ? 1 : -1 } })];
       if (status === 'needs_changes' && note && note.value.trim()) reqs.push(api('ads/' + c.id + '/comments', { method: 'POST', body: { type: 'design', body: note.value.trim() } }));
       Promise.all(reqs).then(function () { c.status = status; if (status === 'approved') approved++; else changes++; i++; paint(); }).catch(function (e) { toast(e.message); });
@@ -599,8 +614,9 @@
         h('button', { type: 'button', class: 'btn line', onclick: function () { i++; paint(); } }, ['Skip', svg('arrow')]),
         h('span', { style: 'flex:1' }),
         h('button', { type: 'button', class: 'btn line', html: ICON.pen + ' Needs changes <kbd>N</kbd>', onclick: function () { act('needs_changes'); } }),
-        h('button', { type: 'button', class: 'btn forest', html: ICON.check + ' Approve <kbd>A</kbd>', onclick: function () { act('approved'); } }),
+        h('button', { type: 'button', class: 'btn forest', html: ICON.check + ' Approve <kbd>A</kbd>', disabled: !mayApprove(c), title: mayApprove(c) ? '' : 'Another editor needs to approve your own uploads and edits', onclick: function () { act('approved'); } }),
       ]));
+      if (!mayApprove(c)) body.appendChild(h('p', { class: 'hint', text: 'You uploaded or last edited this ad, so another editor needs to approve it.' }));
     }
     var key = function (e) {
       if (!dlg.open || /input|textarea/i.test(e.target.tagName) || i >= queue.length) return;
@@ -708,7 +724,9 @@
 
     // Status, title and campaign dates (editable).
     var title = h('input', { class: 'input', value: c.title, maxlength: 200 });
-    var status = h('select', { class: 'input' }, Object.keys(ASTATUS).map(function (k) { return h('option', { value: k, selected: k === c.status, text: ASTATUS[k] }); }));
+    var status = h('select', { class: 'input' }, Object.keys(ASTATUS).map(function (k) {
+      return h('option', { value: k, selected: k === c.status, disabled: k === 'approved' && !mayApprove(c), text: ASTATUS[k] + (k === 'approved' && !mayApprove(c) ? ' (another editor approves your own ads)' : '') });
+    }));
     var start = h('input', { class: 'input', type: 'date', value: c.start || '' });
     var end = h('input', { class: 'input', type: 'date', value: c.end || '' });
     var saveBtn = h('button', { type: 'submit', class: 'btn forest sm', text: 'Save' });
@@ -728,8 +746,8 @@
             api('sets/' + encodeURIComponent(M.set.id), { method: 'PATCH', body: { cover_ad_id: c.id } }).then(function () { toast('This ad is now the campaign’s cover'); return refresh(); }).catch(function (er) { toast(er.message); });
           } })) : null,
         me && (c.uploadedBy === me || isAdmin()) ? h('button', { type: 'button', class: 'linkbtn danger', style: 'margin-left:auto', text: 'Delete ad', onclick: function () {
-          if (!confirm('Delete this ad for everyone? Its file, reviews and comments are removed. To keep it, archive it instead.')) return;
-          api('ads/' + c.id, { method: 'DELETE' }).then(function () { dlg.close(); toast('Ad deleted'); return refresh(); }).catch(function (er) { toast(er.message); });
+          if (!confirm('Delete this ad? It disappears from the library for everyone. Nothing is erased: an admin can restore it, with its file, reviews and comments, from People → Deleted items.')) return;
+          api('ads/' + c.id, { method: 'DELETE' }).then(function () { dlg.close(); toast('Ad deleted. An admin can restore it.'); return refresh(); }).catch(function (er) { toast(er.message); });
         } }) : null]),
     ]);
 
@@ -967,7 +985,8 @@
     } }, [
       input, drop, list,
       field('headline', 'Headline the ads show', h('input', { class: 'input', maxlength: 200, placeholder: 'Optional' })),
-      h('div', { class: 'two' }, [h('label', {}, ['Type', variant]), field('status', 'Status', h('select', { class: 'input' }, options(ASTATUS, 'in_review')))]),
+      h('div', { class: 'two' }, [h('label', {}, ['Type', variant]), field('status', 'Status', h('select', { class: 'input' }, options(settings.separate_reviewer
+        ? Object.keys(ASTATUS).reduce(function (o, k) { if (k !== 'approved') o[k] = ASTATUS[k]; return o; }, {}) : ASTATUS, 'in_review')))]),
       h('div', { class: 'two' }, [field('campaign_start', 'Runs from', h('input', { class: 'input', type: 'date' })), field('campaign_end', 'Until', h('input', { class: 'input', type: 'date' }))]),
       h('p', { class: 'hint', style: 'margin:0;font-size:13px;color:var(--yondr-moss)', text: 'Ads go into the campaign “' + M.set.name + '”. Size and animation are read from each file.' }),
       errEl,
@@ -1087,7 +1106,7 @@
             } }, Object.keys(CSTATUS).map(function (s) { return h('option', { value: s, selected: s === k.status, text: 'Status: ' + CSTATUS[s] }); })),
             h('span', { style: 'flex:1' }),
             isEditor() && me && (k.created_by === me || isAdmin()) ? h('button', { type: 'button', class: 'linkbtn danger', text: 'Delete placement', onclick: function () {
-              if (!confirm('Delete the placement “' + k.name + '”? The ads stay in the campaign.')) return;
+              if (!confirm('Delete the placement “' + k.name + '”? The ads stay in the campaign, and an admin can restore the placement.')) return;
               api(placementPath(k.id), { method: 'DELETE' }).then(function () { toast('Placement deleted'); return refresh(); }).catch(function (er) { toast(er.message); });
             } }) : null,
           ]),
@@ -1176,7 +1195,7 @@
         h('div', { class: 'file-tools' }, [
           h('a', { class: 'btn line sm', href: url + '?download', download: fname, 'aria-label': 'Download ' + x.name }, [svg('dl'), 'Download']),
           canChange() && (x.uploaded_by === me || isAdmin()) ? h('button', { type: 'button', class: 'linkbtn danger', text: 'Delete', 'aria-label': 'Delete ' + x.name, onclick: function () {
-            if (!confirm('Delete “' + x.name + '” for everyone?')) return;
+            if (!confirm('Delete “' + x.name + '” for everyone? An admin can restore it.')) return;
             api('sets/' + encodeURIComponent(M.set.id) + '/files/' + encodeURIComponent(x.r2_key), { method: 'DELETE' }).then(function () { toast('File deleted'); return refresh(); }).catch(function (e) { toast(e.message); });
           } }) : null,
         ]),
@@ -1675,7 +1694,7 @@
   var meReady = false;
   function applyMe(m) {
     if (!m) return;
-    me = m.email; role = m.role || 'viewer';
+    me = m.email; role = m.role || 'viewer'; settings = m.settings || settings;
     $('[data-email]').textContent = me || '';
     var rb = $('[data-role]'); rb.textContent = (m.owner ? 'Owner' : ROLE_NAMES[role]); rb.hidden = false;
     rb.title = { viewer: 'You can view, download and comment', editor: 'You can also create campaigns, edit copy, upload and review', admin: 'You can also manage people' }[role];
@@ -1773,6 +1792,61 @@
     return { api: api, toast: toast, refresh: refresh, rerender: function () { if (tab === 'ads') renderGrid(); else adsDirty = true; }, h: h, helpLink: helpLink, model: function () { return M; }, data: function () { return D; }, me: function () { return me; }, setTab: setTab };
   }
 
+  // ---------------------------------------------------------------- Process settings and deleted items (admins, People page)
+  // How reviews work, changed here without a deploy (src/settings.ts; the API enforces it).
+  function settingsPanel() {
+    var box = h('div', { class: 'panel', style: 'margin-top:20px', 'data-settings': '' }, [h('h2', { id: 'settings-title', text: 'How reviews work' }), h('p', { class: 'loading', text: 'Loading…' })]);
+    api('settings').then(function (r) {
+      box.innerHTML = '';
+      box.appendChild(h('h2', { id: 'settings-title', text: 'How reviews work' }));
+      Object.keys(r.about).forEach(function (k) {
+        var a = r.about[k];
+        var cb = h('input', { type: 'checkbox', id: 'setting-' + k, checked: !!r.settings[k], 'aria-describedby': 'setting-' + k + '-help' });
+        cb.addEventListener('change', function () {
+          var body = {}; body[k] = cb.checked; cb.disabled = true;
+          api('settings', { method: 'PUT', body: body }).then(function (res) {
+            settings = res.settings; toast(a.label + ': ' + (res.settings[k] ? 'on' : 'off'));
+          }).catch(function (e) { cb.checked = !cb.checked; toast(e.message); }).then(function () { cb.disabled = false; });
+        });
+        box.appendChild(h('div', { class: 'setting-row', style: 'display:flex;gap:12px;align-items:flex-start;margin-top:10px' }, [cb,
+          h('div', {}, [h('label', { for: 'setting-' + k, style: 'font-weight:600', text: a.label }),
+            h('p', { id: 'setting-' + k + '-help', class: 'hint', style: 'margin:4px 0 0', text: a.help + ' Default: ' + (r.defaults[k] ? 'on' : 'off') + '.' + (a.updated_by ? ' Last changed by ' + person(a.updated_by) + ', ' + ago(a.updated_at) + '.' : '') })])]));
+      });
+    }).catch(function (e) { box.innerHTML = ''; box.appendChild(h('p', { class: 'notice', text: e.message })); });
+    return box;
+  }
+  // Deleted ads, files and placements are never erased: admins see them here and can restore them.
+  function deletedPanel() {
+    var box = h('div', { class: 'panel', style: 'margin-top:20px', 'data-deleted': '' }, [h('h2', { id: 'deleted-title', text: 'Deleted items' }), h('p', { class: 'loading', text: 'Loading…' })]);
+    function paint(r) {
+      box.innerHTML = '';
+      box.appendChild(h('h2', { id: 'deleted-title', text: 'Deleted items' }));
+      box.appendChild(h('p', { class: 'hint', style: 'margin:0 0 10px', text: 'Deleting an ad, a file or a placement hides it from everyone but admins. Nothing is erased: its file, comments, reviews and downloads are kept. Restore puts it back where it was.' }));
+      var restoreBtn = function (kind, id, name) {
+        return h('button', { type: 'button', class: 'btn line sm', 'aria-label': 'Restore ' + name, text: 'Restore', onclick: function (e) {
+          e.currentTarget.disabled = true;
+          api('archive/restore', { method: 'POST', body: { kind: kind, id: id } }).then(function (res) { toast('Restored “' + name + '”'); paint(res); if (D) refresh(); })
+            .catch(function (er) { toast(er.message); renderPeople(); });
+        } });
+      };
+      var row = function (label, sub, btn) { return h('li', { style: 'display:flex;gap:12px;align-items:center;flex-wrap:wrap' }, [h('div', { style: 'flex:1;min-width:200px' }, [h('b', { text: label }), h('br'), h('span', { class: 'muted-ink', text: sub })]), btn]); };
+      var by = function (x) { return 'deleted by ' + person(x.removed_by) + ', ' + ago(x.removed_at) + ' · ' + (x.set_name || x.set_id || ''); };
+      var items = [].concat(
+        r.ads.map(function (x) { return row('Ad: ' + x.title, x.width + '×' + x.height + ' · ' + by(x), restoreBtn('ad', x.id, x.title)); }),
+        r.files.map(function (x) { return row('File: ' + x.name, by(x), restoreBtn('file', x.r2_key, x.name)); }),
+        r.placements.map(function (x) { return row('Placement: ' + x.name, by(x), restoreBtn('placement', x.id, x.name)); }));
+      box.appendChild(items.length ? h('ul', { class: 'fb-list' }, items) : h('p', { style: 'margin:0;color:var(--yondr-moss)', text: 'Nothing has been deleted.' }));
+      if (r.campaigns.length) {
+        box.appendChild(h('h3', { text: 'Archived campaigns' }));
+        box.appendChild(h('ul', { class: 'fb-list' }, r.campaigns.map(function (x) {
+          return row(x.name, 'archived ' + (x.archived_at ? ago(x.archived_at) : '') + ' · open it to restore', h('a', { class: 'btn line sm', href: campUrl(x.id, 'overview'), text: 'Open' }));
+        })));
+      }
+    }
+    api('archive').then(paint).catch(function (e) { box.innerHTML = ''; box.appendChild(h('p', { class: 'notice', text: e.message })); });
+    return box;
+  }
+
   // ---------------------------------------------------------------- People tab (admins)
   function renderPeople() {
     var p = $('[data-panel="people"]');
@@ -1790,9 +1864,9 @@
     var roleSel = h('select', { class: 'input', 'aria-label': 'Role' }, ['editor', 'admin', 'viewer'].map(function (k) { return h('option', { value: k, text: ROLE_NAMES[k] }); }));
     var errEl = h('p', { class: 'err', role: 'alert' });
     var ROLE_HELP = [
-      ['viewer', 'Viewer', 'Browse every ad, download them (one or a zip) and comment. Everyone who signs in starts here.'],
+      ['viewer', 'Viewer', 'Browse approved ads, download them (one or a zip) and comment. Everyone who signs in starts here.'],
       ['editor', 'Editor', 'Everything viewers can do, plus create, edit and archive campaigns, edit taglines, headlines, descriptions and the CTA (the ads re-render), upload ads and files, set status and run dates, and approve.'],
-      ['admin', 'Admin', 'Everything editors can do, plus give people roles here and delete any ad, file or placement.'],
+      ['admin', 'Admin', 'Everything editors can do, plus give people roles, set how reviews work, delete any ad, file or placement, and restore deleted ones.'],
     ];
     p.appendChild(h('div', { class: 'camp-head' }, [h('h1', { id: 'people-title', tabindex: '-1', text: 'People & permissions' }), helpLink('people', 'People & permissions'),
       h('p', { text: 'Anyone with an @overyondr.com email can sign in and starts as a viewer. Give people editor or admin access here.' })]));
@@ -1816,6 +1890,8 @@
     p.appendChild(h('div', { class: 'panel', style: 'margin-top:20px;overflow-x:auto', tabindex: '0', role: 'region', 'aria-label': 'People and roles' }, [h('table', { class: 'spec people' }, [
       h('thead', {}, [h('tr', {}, ['Person', 'Role', 'Last visit', 'Role set by'].map(function (t) { return h('th', { scope: 'col', text: t }); }))]),
       h('tbody', {}, rows)])]));
+    p.appendChild(settingsPanel());
+    p.appendChild(deletedPanel());
     var say = function (a) {
       var d = a.detail || {};
       if (a.action === 'role_set') return person(a.actor) + ' made ' + person(a.target) + ' ' + (ROLE_NAMES[d.role] || d.role).toLowerCase();
