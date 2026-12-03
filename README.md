@@ -262,7 +262,7 @@ STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journeys, permi
 STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and load the sample campaigns
 ```
 
-**Layout check** (`e2e/layout.mjs`, the shared helper from overyondr-website-v1 `scripts/layout.mjs`, run by `e2e/layout.spec.mjs` for the viewer,
+**Layout check** (`e2e/layout.mjs`, a byte-identical copy of the canonical helper overyondr-website-v1 `scripts/layout.mjs`, run by `e2e/layout.spec.mjs` for the viewer,
 editor and admin at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a screenshot
 of each page): Campaigns, every campaign tab, the ads grid and matrix, an ad's details, the text editor, the review
 queue, People, help and the tour's first steps. It fails on horizontal scroll; text on an ad preview, image or svg in the
