@@ -12,11 +12,13 @@ It is its own Cloudflare Worker (`yondr-ad-portal`), separate from the website (
 
 | What | Where |
 | --- | --- |
-| Worker: API, files, uploads | `src/index.ts`; roles `src/roles.ts`; notifications `src/notify.ts`; sign-in check `src/auth.ts`; app files `src/static.ts` |
+| Worker: API, files, uploads | `src/index.ts`; roles `src/roles.ts`; process settings `src/settings.ts`; notifications `src/notify.ts`; sign-in check `src/auth.ts`; app files `src/static.ts` |
+| Staging twin | `src/staging.ts` (test sign-in, reset, sample data, Outbox, ribbon), `src/test-people.js`, `scripts/seed-staging.mjs`, `scripts/check-staging.mjs` |
+| Tests | `test/` (unit: the real Worker in local workerd, `npm test`), `e2e/` (Playwright against staging, `npm run e2e:staging`) |
 | App (no framework, no runtime dependencies) | `public/index.html`, `app.js` (pages, routing, every view), `app.css`, `tour.js`, `brand/` |
 | Editing (loaded only for editors) | `public/editor.js` (edit an ad, Edit copy tab, history), `public/render.js` (renderer + GIF encoder) |
 | Help center (`/help`) | `public/help.html`, `help.js`, `help.css`; **articles in `public/help-content.js`** |
-| D1 schema (`yondr-ad-portal-db`) | `migrations/0001`–`0005` |
+| D1 schema (`yondr-ad-portal-db`) | `migrations/0001`–`0006` |
 | Ad files (`yondr-ad-portal-assets`, private R2) | served at `/files/<key>`; keys `sets/<set>/…`; motion posters at `<key>.poster.jpg` |
 | Harvard study ads (generated) | `seed/` (90 ads, 30 posters, source images, `manifest.json`) |
 | Ad generator / loader / copy sync | `generator/` (see its README), `scripts/seed.mjs`, `scripts/pull-copy.mjs` |
@@ -40,9 +42,9 @@ only served through the Worker.
 
 | Role | Can |
 | --- | --- |
-| Viewer | Browse, search, download (one, a zip, a kit), comment and suggest changes. Everyone starts here (`DEFAULT_ROLE`). Sees **approved** ads by default. |
+| Viewer | Browse, search, download (one, a zip, a kit), comment and suggest changes. Everyone starts here (`DEFAULT_ROLE`). Receives **approved ads only** (enforced by the API, see below). |
 | Editor | + Create, edit and archive campaigns, edit copy and CTA (ads re-render), upload ads and supporting files, replace files, set status and run dates, review queue and bulk approve, placements, copy history. |
-| Admin | + People page (roles, recent changes, help feedback), delete any ad, supporting file or placement. |
+| Admin | + People page (roles, **How reviews work**, **Deleted items** with Restore, recent changes, help feedback), delete any ad, supporting file or placement. |
 
 Owners (the `OWNER_EMAILS` Worker secret: comma-separated emails, set with
 `npx wrangler -c wrangler.toml secret put OWNER_EMAILS`) are always admins and can't be changed from the portal. Roles live in
@@ -51,6 +53,27 @@ Owners (the `OWNER_EMAILS` Worker secret: comma-separated emails, set with
 Person fields (a campaign's and a placement's **Owner**, and **Give someone access** on the People page) use the shared Yondr people
 picker (`https://auth.overyondrdev.com/people-picker.js`, loaded in `public/index.html`; inputs marked `data-people`):
 type a letter or two and pick from up to 6 people in the Yondr directory. The server-side checks are unchanged.
+
+## Review rules (enforced by the Worker)
+
+- **Viewers only receive approved ads.** For a viewer the API filters on the server (`visibleAds()` in `src/index.ts`):
+  campaign lists and counts (in review / needs changes are 0), covers, a campaign's ads, comments, reviews, download
+  counts, placement links and the placements CSV. An ad that isn't approved is a **404** for a viewer everywhere:
+  `/api/ads/<id>/comments` (read and write) and its file and poster under `/files/` (`fileAllowed()`). Supporting files
+  stay visible to everyone. Editors and admins receive every status.
+- **A different person must approve** (process setting `separate_reviewer`, `src/settings.ts`). **Default off** =
+  the behaviour before December 2026 (any editor can approve any ad, uploads may start as Approved). An admin turns it on
+  under **People → How reviews work** (stored in D1 `settings`, logged as `setting_changed`; a Worker var
+  `SEPARATE_REVIEWER = "on"` changes the default). When on, nobody can approve an ad they **uploaded** or **last
+  re-rendered or replaced** (`meta.rerenderedBy`): `PATCH /api/ads/<id>`, bulk `PATCH /api/ads` and the review queue
+  answer 403; uploads can't start as Approved. Setting other statuses is unaffected. `GET /api/settings` (anyone
+  signed in; also in `me`), `PUT /api/settings` (admins).
+- **Delete = archive, nothing is erased.** Deleting an ad, a supporting file or a placement sets `removed_at` /
+  `removed_by` (migration `0006`); the row, its comments, reviews, downloads, placement links and its file in R2 are
+  kept. Deleted items are hidden from everyone but admins (their files are a 404 for editors and viewers). Admins see
+  them under **People → Deleted items** (`GET /api/archive`, with archived campaigns) and restore them
+  (`POST /api/archive/restore` `{kind: ad|file|placement, id}`), logged as `*_restored`. Who may delete is unchanged
+  (uploader/creator or an admin). Campaigns were already archive-only (status `archived`, restorable by editors).
 
 ## Campaigns first
 
@@ -133,6 +156,12 @@ promotion; seen state in `users.tour_role`; replay from **Help → Take the tour
 with search, ⌘K / Ctrl K, role badges and “Was this helpful?” (saved in `help_feedback`, shown on the People page).
 **When a feature changes, update its article in `public/help-content.js`** and the tour step if it moved.
 
+**Feedback tab.** Every page loads the Yondr feedback tool (`https://feedback.overyondrdev.com/widget.js`,
+`data-project="ads"`, in `public/index.html` and `public/help.html`): the ad library's own feedback types and a
+"Which part?" list (Campaigns, Ad sets, Ads & copy editor, Review, Downloads, People, Other), defined in the
+`Overyondrdev/yondr-feedback` repo. Feedback is reviewed at feedback.overyondrdev.com/admin; objective bugs can go to
+Yondr Ops auto-fix for this repository. (This app sets no Content-Security-Policy, so nothing else is needed.)
+
 There is no click-through URL in the portal: the ads team sets it in each ad platform.
 
 ## Data
@@ -140,7 +169,9 @@ There is no click-through URL in the portal: the ads team sets it in each ad pla
 - `ad_sets` = **campaigns** (copy as JSON; status, dates, owner, cover since `0005`), `ads` (one file each: title, headline, type, size, format, bytes, **R2 key**, poster key,
   status, run dates, `meta` incl. overrides), `set_files` (a campaign's supporting files), `campaigns` + `campaign_ads` = **placements**.
 - `reviews`, `comments`, `downloads`; `users` (role, last visit, tour) and `activity` (roles, copy edits, re-renders,
-  uploads); `notifications` (one row per recipient); `copy_versions`; `help_feedback`.
+  uploads, deletes and restores, setting changes); `notifications` (one row per recipient); `copy_versions`; `help_feedback`;
+  `settings` (process settings, `0006`). `ads`, `set_files` and `campaigns` have `removed_at` / `removed_by` (`0006`):
+  set = deleted (hidden, restorable), never erased.
 
 ## Develop
 
@@ -152,8 +183,55 @@ npm run migrate:local
 npm run seed:local -- --by you@overyondr.com           # uploads the ads, posters and source images to local R2
 node scripts/seed-demo.mjs --by you@overyondr.com      # optional, dev only: two fictional "(demo)" campaigns
 npm run dev                                            # http://localhost:8787
-npm run check                                          # what CI runs: types, script syntax, ad sizes
+npm run check                                          # what CI runs: types, script syntax, staging guard rails, ad sizes
+npm test                                               # unit tests: the real Worker in local workerd (CI runs them too)
 ```
+
+**Tests** (`test/`, `node --test`, no extra dependencies): `test/helpers.mjs` starts the real Worker from
+`wrangler.toml` with wrangler's own API (`unstable_startWorker`), a fresh local D1 with every migration applied and a
+local R2, and calls it as different people (`X-Dev-Email`). `rules.test.mjs`: approved-only for viewers (lists, counts,
+files, comments, CSV, downloads), the separate-reviewer setting, delete = archive and restore, signed-out answers and
+no staging tools in production. `staging.test.mjs`: the test sign-in only on staging, CI keys, reset and sample data,
+the ribbon, the Outbox, production refusing test sessions, and the config guard rails.
+
+## Staging
+
+**https://staging-ads.overyondrdev.com** is the staging twin: Worker `yondr-ad-portal-staging` (`[env.staging]` in
+`wrangler.toml`), its own D1 `yondr-ad-portal-db-staging` and R2 `yondr-ad-portal-assets-staging`, fictional people
+(`src/test-people.js`: Vic Viewer, Eddie and Erin Editor, Ada Admin) and two sample campaigns with a few small ads from
+`seed/`. Same code and sign-in check; everything extra is behind `STAGING = "1"`, which only `[env.staging]` sets
+(`src/staging.ts`):
+
+- a red **STAGING · test data** ribbon on every page;
+- **no Slack**: messages are kept in the **Outbox** (`/__staging/outbox`); there is no email in this app;
+- a **test sign-in** for the test people (below) and the **Staging tools** page (`/__staging/`);
+- **reset**: `POST /__staging/reset` empties staging and recreates the test people; **sample data**:
+  `POST /__staging/fixture` (both need a CI key).
+
+Every change goes to staging first: deploy it there, run the end-to-end tests, let the approver try it, then merge.
+
+```sh
+npm run deploy:staging                              # staging migrations, the staging Worker, then starts the e2e run
+STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journeys + permission checks (empties staging first)
+STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and load the sample campaigns
+```
+
+**Test sign-in (staging only).** A test session is an ordinary Yondr session token in its own cookie,
+`yondr_test_session`, signed with a staging-only key pair: the public key is `STAGING_TEST_JWK` in `[env.staging.vars]`,
+the private key the staging Worker secret `STAGING_TEST_PRIVATE_JWK`. The unchanged `src/yondr-session.js` verifies it
+with the staging key, only when `STAGING = "1"`, and only the test people are accepted. Production has neither the flag
+nor the key (`npm run check:staging` fails the build if they appear in the production config), its `/__staging/` paths
+are 404, and the end-to-end tests check every run that the live ad library refuses a test session.
+Test sessions are handed out by `POST /__staging/test-login` to the tests (a **CI key** in `X-Staging-Key`; only its
+SHA-256 is stored, in the staging database) or to an owner signed in with their own account (**Try it as someone
+else** on the Staging tools page, 2 hours). Owners create and revoke CI keys there.
+
+**GitHub Actions:** `.github/workflows/e2e-staging.yml` runs the tests after a staging deploy, nightly on weekdays and
+on demand, then loads the sample data again. It needs one repository secret, `STAGING_TEST_SESSION_KEY`: an owner opens
+https://staging-ads.overyondrdev.com/__staging/ → **Create a CI key** → GitHub → Settings → Secrets and variables →
+Actions → New repository secret. Until then the run is skipped with a notice. Staging secrets (set once with
+`npx wrangler -c wrangler.toml secret put NAME --env staging`): `STAGING_TEST_PRIVATE_JWK`, `OWNER_EMAILS`. Never
+`SLACK_WEBHOOK_URL` on staging.
 
 The npm scripts call wrangler with `-c wrangler.toml` (a habit from when this lived inside the website repo; harmless).
 App files are bundled into the Worker script (`[[rules]]` in `wrangler.toml`); a new file in `public/` must be added
@@ -162,15 +240,16 @@ to `src/static.ts`.
 ## CI and deploy
 
 - **CI** (`.github/workflows/ci.yml`, every pull request and push to `main`): `npm ci`, `npm run check` (strict
-  TypeScript, `node --check` on the app and generator scripts, ad files under 150 KB) and a dry-run bundle. No secrets.
+  TypeScript, `node --check` on the app, generator, test and e2e scripts, staging guard rails, ad files under 150 KB),
+  `npm test` and a dry-run bundle. No secrets.
 - **Deploy: Cloudflare Workers Builds.** Every merge to `main` builds and deploys automatically; no Cloudflare secrets
   live in GitHub. The `yondr-ad-portal` Worker's build trigger is connected to this repository:
   - Root directory: `/`
   - Build command: `npm ci && npm run typecheck`
   - Deploy command: `npx wrangler -c wrangler.toml d1 migrations apply yondr-ad-portal-db --remote && npx wrangler -c wrangler.toml deploy`
   - Production branch: `main`
-- **Ship a change**: branch from `main`, run `npm run check`, open a PR (template in `.github/`), wait for **CI**,
-  squash-merge. It is live on ads.overyondrdev.com about a minute later. New D1 migrations are applied before the deploy.
+- **Ship a change**: branch from `main`, run `npm run check` and `npm test`, **deploy it to staging and run the
+  end-to-end tests** (above), open a PR (template in `.github/`), wait for **CI**, squash-merge. It is live on ads.overyondrdev.com about a minute later. New D1 migrations are applied before the deploy.
 - **Manual deploy** (with a Cloudflare API token in `CLOUDFLARE_API_TOKEN`):
 
 ```sh

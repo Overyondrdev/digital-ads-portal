@@ -3,3 +3,5 @@ node_modules/
 .dev.vars
 seed/seed.sql
 dist/
+test-results/
+playwright-report/
