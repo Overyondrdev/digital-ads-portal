@@ -17,6 +17,8 @@ export function stagingProblems(cfg) {
   else if (sv.YONDR_AUTH_PUBLIC_JWK && JSON.parse(sv.STAGING_TEST_JWK).kid === JSON.parse(sv.YONDR_AUTH_PUBLIC_JWK).kid)
     p.push('the staging test key must have its own kid');
   if ('SLACK_WEBHOOK_URL' in sv) p.push('env.staging must not post to Slack (the Outbox keeps messages)');
+  if ('RESEND_API_KEY' in sv) p.push('env.staging must not send email (the Outbox keeps messages)');
+  if ((st.triggers?.crons || []).length) p.push('env.staging must not have crons (run the reminder with POST /__staging/reminders)');
   if (st.workers_dev !== false || st.preview_urls !== false) p.push('env.staging needs workers_dev = false and preview_urls = false');
   if (!st.name || st.name === cfg.name) p.push('env.staging needs its own Worker name');
   const hosts = (r) => (r || []).map((x) => (typeof x === 'string' ? x : x.pattern));

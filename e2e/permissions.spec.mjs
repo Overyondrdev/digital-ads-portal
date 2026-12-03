@@ -1,14 +1,14 @@
 // Who can see and do what. The Worker enforces every rule; the UI only hides. Each check looks at the API (and the
 // UI where there is one).
 import { expect, test } from '@playwright/test';
-import { CAMPAIGN, LIVE, P, api, campaign, pageAs } from './helpers.mjs';
+import { CAMPAIGN, LIVE, P, api, campaign, pageAs, W } from './helpers.mjs';
 
 const IN_REVIEW = `${CAMPAIGN}-h1-pouch-320x50`;
 
 // The journey may have approved it: put it back in review first.
 test.beforeAll(async ({ browser }) => {
   const ed = await pageAs(browser, P.editor2);
-  expect((await ed.context().request.patch('/api/ads/' + IN_REVIEW, { data: { status: 'in_review' } })).status()).toBe(200);
+  expect((await ed.context().request.patch('/api/ads/' + IN_REVIEW, { headers: W, data: { status: 'in_review' } })).status()).toBe(200);
   await ed.context().close();
 });
 
@@ -21,7 +21,7 @@ test('viewers never receive ads that aren’t approved (lists, files, comments)'
   for (const s of sets.sets) { expect(s.in_review).toBe(0); expect(s.needs_changes).toBe(0); }
   expect((await r.get(`/files/sets/${CAMPAIGN}/still/${IN_REVIEW}.jpg`)).status()).toBe(404);
   expect((await r.get(`/api/ads/${IN_REVIEW}/comments`)).status()).toBe(404);
-  expect((await r.post(`/api/ads/${IN_REVIEW}/comments`, { data: { body: 'x' } })).status()).toBe(404);
+  expect((await r.post(`/api/ads/${IN_REVIEW}/comments`, { headers: W, data: { body: 'x' } })).status()).toBe(404);
   // An editor sees the same ad and its file.
   const ed = await pageAs(browser, P.editor);
   expect((await campaign(ed)).ads.some((a) => a.id === IN_REVIEW)).toBeTruthy();
@@ -34,11 +34,11 @@ test('viewers can’t change anything or open admin pages', async ({ browser }) 
   const page = await pageAs(browser, P.viewer);
   const r = page.context().request;
   const ad = (await campaign(page)).ads[0].id;
-  expect((await r.patch('/api/ads/' + ad, { data: { status: 'needs_changes' } })).status()).toBe(403);
-  expect((await r.delete('/api/ads/' + ad)).status()).toBe(403);
-  expect((await r.post('/api/sets', { data: { name: 'Nope' } })).status()).toBe(403);
+  expect((await r.patch('/api/ads/' + ad, { headers: W, data: { status: 'needs_changes' } })).status()).toBe(403);
+  expect((await r.delete('/api/ads/' + ad, { headers: W })).status()).toBe(403);
+  expect((await r.post('/api/sets', { headers: W, data: { name: 'Nope' } })).status()).toBe(403);
   expect((await r.get('/api/users')).status()).toBe(403);
-  expect((await r.put('/api/settings', { data: { separate_reviewer: true } })).status()).toBe(403);
+  expect((await r.put('/api/settings', { headers: W, data: { separate_reviewer: true } })).status()).toBe(403);
   expect((await r.get('/api/archive')).status()).toBe(403);
   await page.goto('/people');
   await expect(page.getByText('Only admins can give people roles.')).toBeVisible();
@@ -51,12 +51,28 @@ test('editors can’t manage people, settings or deleted items, nor delete other
   const page = await pageAs(browser, P.editor2);
   const r = page.context().request;
   expect((await r.get('/api/users')).status()).toBe(403);
-  expect((await r.put('/api/settings', { data: { separate_reviewer: true } })).status()).toBe(403);
+  expect((await r.put('/api/settings', { headers: W, data: { separate_reviewer: true } })).status()).toBe(403);
   expect((await r.get('/api/archive')).status()).toBe(403);
-  expect((await r.post('/api/archive/restore', { data: { kind: 'ad', id: 'x' } })).status()).toBe(403);
+  expect((await r.post('/api/archive/restore', { headers: W, data: { kind: 'ad', id: 'x' } })).status()).toBe(403);
   const eddies = (await campaign(page)).ads.find((a) => a.uploaded_by === P.editor);
-  expect((await r.delete('/api/ads/' + eddies.id)).status()).toBe(403);
+  expect((await r.delete('/api/ads/' + eddies.id, { headers: W })).status()).toBe(403);
   await page.context().close();
+});
+
+test('CSRF: a signed-in change without the app’s header, or from another site, is refused', async ({ browser }) => {
+  const ed = await pageAs(browser, P.editor2);
+  const r = ed.context().request;
+  // What a form or script on another site could send with the person's cookies: no X-Yondr-Ads header.
+  const noHeader = await r.patch('/api/ads/' + IN_REVIEW, { headers: { origin: 'https://evil.example' }, data: { status: 'approved' } });
+  expect(noHeader.status()).toBe(403);
+  expect((await noHeader.json()).error).toMatch(/didn’t come from the ad library/);
+  // The header but another site's Origin, or no Origin at all: refused too.
+  expect((await r.patch('/api/ads/' + IN_REVIEW, { headers: { 'x-yondr-ads': '1', origin: 'https://evil.example' }, data: { status: 'approved' } })).status()).toBe(403);
+  expect((await r.post('/api/sets', { headers: { 'x-yondr-ads': '1' }, data: { name: 'No origin' } })).status()).toBe(403);
+  // Nothing changed; the same change from the app itself works.
+  expect((await campaign(ed)).ads.find((a) => a.id === IN_REVIEW).status).toBe('in_review');
+  expect((await r.patch('/api/ads/' + IN_REVIEW, { headers: W, data: { status: 'in_review' } })).status()).toBe(200);
+  await ed.context().close();
 });
 
 test('signed out: pages go to the Yondr sign-in, the API and files answer 401, staging tools need a key', async () => {

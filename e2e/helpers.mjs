@@ -11,6 +11,14 @@ export const LIVE = 'https://ads.overyondrdev.com';
 
 export const P = Object.fromEntries(Object.entries(TEST_PEOPLE).map(([k, p]) => [k, p.email]));
 export const CAMPAIGN = 'staging-back-to-school';
+/** What the app sends with every change (CSRF protection: src/index.ts csrfOk). API calls made outside the page need it. */
+export const W = { 'x-yondr-ads': '1', origin: BASE };
+/** The staging Outbox (emails and Slack messages that staging kept instead of sending), newest first. */
+export async function outbox(page) {
+  const res = await page.context().request.get('/__staging/outbox.json');
+  expect(res.status()).toBe(200);
+  return (await res.json()).items;
+}
 const proxy = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
 
 /** An API client outside any browser (setup, signed-out checks). */

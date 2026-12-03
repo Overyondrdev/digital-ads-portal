@@ -12,13 +12,13 @@ It is its own Cloudflare Worker (`yondr-ad-portal`), separate from the website (
 
 | What | Where |
 | --- | --- |
-| Worker: API, files, uploads | `src/index.ts`; roles `src/roles.ts`; process settings `src/settings.ts`; notifications `src/notify.ts`; sign-in check `src/auth.ts`; app files `src/static.ts` |
+| Worker: API, files, uploads | `src/index.ts`; roles `src/roles.ts`; process settings `src/settings.ts`; review flow (reviewer, outcomes, reminder, queue) `src/review.ts`; notifications `src/notify.ts`; email `src/email.ts`; sign-in check `src/auth.ts`; app files `src/static.ts` |
 | Staging twin | `src/staging.ts` (test sign-in, reset, sample data, Outbox, ribbon), `src/test-people.js`, `scripts/seed-staging.mjs`, `scripts/check-staging.mjs` |
 | Tests | `test/` (unit: the real Worker in local workerd, `npm test`), `e2e/` (Playwright against staging, `npm run e2e:staging`) |
 | App (no framework, no runtime dependencies) | `public/index.html`, `app.js` (pages, routing, every view), `app.css`, `tour.js`, `brand/` |
 | Editing (loaded only for editors) | `public/editor.js` (edit an ad, Edit copy tab, history), `public/render.js` (renderer + GIF encoder) |
 | Help center (`/help`) | `public/help.html`, `help.js`, `help.css`; **articles in `public/help-content.js`** |
-| D1 schema (`yondr-ad-portal-db`) | `migrations/0001`–`0006` |
+| D1 schema (`yondr-ad-portal-db`) | `migrations/0001`–`0007` |
 | Ad files (`yondr-ad-portal-assets`, private R2) | served at `/files/<key>`; keys `sets/<set>/…`; motion posters at `<key>.poster.jpg` |
 | Harvard study ads (generated) | `seed/` (90 ads, 30 posters, source images, `manifest.json`) |
 | Ad generator / loader / copy sync | `generator/` (see its README), `scripts/seed.mjs`, `scripts/pull-copy.mjs` |
@@ -32,6 +32,12 @@ People sign in with their Yondr Google account through the shared Yondr sign-in 
 `@overyondr.com` (`ALLOWED_EMAIL_DOMAINS`). Signed-out pages redirect to the sign-in and come back; API calls and files
 get a 401 (the app reloads, which signs in again). Only this session counts (`src/auth.ts`): Cloudflare Access is set to
 Bypass for ads.overyondrdev.com and its tokens are not accepted.
+
+**CSRF.** Every change through the API (`POST`/`PUT`/`PATCH`/`DELETE` under `/api/`) needs the header
+`X-Yondr-Ads: 1` and an `Origin` equal to the site's own (`csrfOk()` in `src/index.ts`; localhost too, only with
+`DEV_EMAIL`). Otherwise it's a 403 before anything is read or written. The app's `api()` helper (`public/app.js`) and
+`public/help.js` send the header; browsers send the Origin. Same rule as the other portals (`X-Yondr-Feedback`,
+`X-Yondr-Assets`, `X-Yondr-Ops`). Signed-out requests still get the 401 first.
 
 **`src/yondr-session.js` is a copy**: the source of truth is `overyondr-website-v1/auth/src/session.js`, and every
 overyondrdev.com site must use an identical copy. If the sign-in changes there, copy the file here unchanged (the
@@ -137,14 +143,52 @@ It runs **in the background** (a progress card bottom-left, “Updating…” ba
 stay open. Stopping before the end saves nothing. Works in Chrome, Edge and Firefox (not Safari).
 Server-side rendering (Cloudflare Browser Rendering + Queues) would let people close the tab; it isn't used yet.
 
-**Review.** New, edited and uploaded ads are **In review**. Editors get a **Review (n)** queue: A approves,
-N asks for changes (with an optional note sent as a comment), arrows step through. Selected ads can be approved or
-set to any status in one request (`PATCH /api/ads`).
+**Review.** New, edited and uploaded ads are **In review**. In a campaign, editors get a **Review (n)** sheet (oldest
+first): A approves, N asks for changes (with an optional note sent as a comment), arrows step through. Selected ads can
+be approved or set to any status in one request (`PATCH /api/ads`).
+
+## Review flow (src/review.ts)
+
+| What | Who | How |
+| --- | --- | --- |
+| Ads uploaded or re-rendered: **review requested** | The campaign's **reviewer** (`ad_sets.reviewer_email`, migration `0007`); none set, or the reviewer made the ads: every editor and admin (as before) | Bell + email (`review_needed`), Slack if set |
+| **Needs changes** (status or thumbs-down) | Bell: every editor and admin, as before; the ad's **authors** (uploader and whoever last re-rendered or replaced it) get their own note | Bell; email to the authors (`changes_requested`) |
+| **Approved** (single, bulk or queue; only when the status changes) | The ad's authors | Bell + email (`approved`); never Slack |
+| **Daily reminder**: ads waiting longer than `reminder_days` | Each campaign's reviewer, else every editor; one message per person per day | Bell + email (`review_reminder`); cron `35 13 * * 1-5` (weekdays 13:35 UTC), the Worker's only cron |
+
+- **Reviewer per campaign** (optional): campaign form → *Reviewer (optional)*, a `data-people` field (the shared
+  directory picker). The API only accepts an editor or admin (400 otherwise). Shown on the campaign's Overview.
+- **Review queue page** `/review` (editors; `GET /api/review`): every ad in review in campaigns that aren't
+  archived, **oldest first** (`updated_at`, when it last changed), with how long it has waited, per-row Approve /
+  Needs changes, **Select all** + **Approve selected** (`PATCH /api/ads`, 500 per request; the separate-reviewer rule
+  still applies), *Campaigns I review* and a campaign filter (`/review?campaign=<id>`). The Campaigns page shows editors
+  a banner “**N ads waiting for review**” (from `GET /api/sets`: `in_review`, `oldest_review`, `reviewer_email`) and
+  the header a **Review** link.
+- **Settings** (People → How reviews work, `src/settings.ts`; defaults keep everything as it was unless email is set
+  up): `separate_reviewer` (off), `email_notifications` (on, but nothing is sent without the key), `reminder_days`
+  (3; 0 = off). Worker vars `EMAIL_NOTIFICATIONS` / `REMINDER_DAYS` change the defaults.
+
+## Email (src/email.ts)
+
+All email from overyondrdev.com goes through **Resend** (website repo `docs/PLATFORM.md` "Email"). This Worker sends
+from **`ads@overyondrdev.com`** ("Yondr Ad Library", vars `MAIL_FROM` / `MAIL_FROM_NAME`), one message per person,
+replies going to the person who acted. Every attempt is logged in D1 `email_log` (who, kind, subject, sent/failed; no
+bodies). It needs one Worker secret, **`RESEND_API_KEY`**: without it nothing is sent and the bell works as before
+(People → How reviews work says whether email is set up). Set it once:
+
+1. resend.com → **API Keys** → **Create API Key**: name `yondr-ad-portal`, permission **Sending access**, domain
+   **overyondrdev.com** → copy the key (shown once).
+2. Cloudflare dashboard → **Workers & Pages** → `yondr-ad-portal` → **Settings** → **Variables and Secrets** → **Add**:
+   type **Secret**, name `RESEND_API_KEY`, paste the key → **Deploy**. (Or `npx wrangler -c wrangler.toml secret put RESEND_API_KEY`.)
+3. Google Workspace (IT): add `ads@overyondrdev.com` to the Gmail approved-senders exception, like `alerts@` and
+   `marketing@` (Admin console → Apps → Google Workspace → Gmail → Spam, phishing and malware).
+
+Never on staging: there every email is kept in the **Outbox** (`/__staging/outbox`), with or without a key.
 
 **Notifications** (`src/notify.ts`). The bell shows: suggestions and comments (to editors and the ad's uploader),
-ads that need review after edits or uploads (to editors), “needs changes” (to editors and the uploader) and role
-changes (to the person). It refreshes every minute while the tab is visible. **Slack** (optional): create an incoming
-webhook for a channel, then `npx wrangler -c wrangler.toml secret put SLACK_WEBHOOK_URL`; the same messages are posted
+review requests, outcomes and reminders (table above) and role changes (to the person). It refreshes every minute
+while the tab is visible. **Slack** (optional): create an incoming webhook for a channel, then
+`npx wrangler -c wrangler.toml secret put SLACK_WEBHOOK_URL`; the same messages (not approvals or reminders) are posted
 there with a link to the ad.
 
 **Finding and downloading.** Search (headline, size, version, status…), filters, **Grid** or **Matrix**
@@ -170,7 +214,7 @@ There is no click-through URL in the portal: the ads team sets it in each ad pla
   status, run dates, `meta` incl. overrides), `set_files` (a campaign's supporting files), `campaigns` + `campaign_ads` = **placements**.
 - `reviews`, `comments`, `downloads`; `users` (role, last visit, tour) and `activity` (roles, copy edits, re-renders,
   uploads, deletes and restores, setting changes); `notifications` (one row per recipient); `copy_versions`; `help_feedback`;
-  `settings` (process settings, `0006`). `ads`, `set_files` and `campaigns` have `removed_at` / `removed_by` (`0006`):
+  `settings` (process settings, `0006`); `ad_sets.reviewer_email` and `email_log` (`0007`). `ads`, `set_files` and `campaigns` have `removed_at` / `removed_by` (`0006`):
   set = deleted (hidden, restorable), never erased.
 
 ## Develop
@@ -191,7 +235,8 @@ npm test                                               # unit tests: the real Wo
 `wrangler.toml` with wrangler's own API (`unstable_startWorker`), a fresh local D1 with every migration applied and a
 local R2, and calls it as different people (`X-Dev-Email`). `rules.test.mjs`: approved-only for viewers (lists, counts,
 files, comments, CSV, downloads), the separate-reviewer setting, delete = archive and restore, signed-out answers and
-no staging tools in production. `staging.test.mjs`: the test sign-in only on staging, CI keys, reset and sample data,
+no staging tools in production. `review.test.mjs`: CSRF (header and Origin), the campaign reviewer, who hears what,
+the review queue, the settings, and email + the daily reminder on the staging twin (Outbox). `staging.test.mjs`: the test sign-in only on staging, CI keys, reset and sample data,
 the ribbon, the Outbox, production refusing test sessions, and the config guard rails.
 
 ## Staging
@@ -203,7 +248,8 @@ the ribbon, the Outbox, production refusing test sessions, and the config guard 
 (`src/staging.ts`):
 
 - a red **STAGING · test data** ribbon on every page;
-- **no Slack**: messages are kept in the **Outbox** (`/__staging/outbox`); there is no email in this app;
+- **no Slack, no email**: messages and emails are kept in the **Outbox** (`/__staging/outbox`);
+- **no crons**: `POST /__staging/reminders` (CI key; optional `{days}`) runs the daily review reminder now;
 - a **test sign-in** for the test people (below) and the **Staging tools** page (`/__staging/`);
 - **reset**: `POST /__staging/reset` empties staging and recreates the test people; **sample data**:
   `POST /__staging/fixture` (both need a CI key).
@@ -231,7 +277,7 @@ on demand, then loads the sample data again. It needs one repository secret, `ST
 https://staging-ads.overyondrdev.com/__staging/ → **Create a CI key** → GitHub → Settings → Secrets and variables →
 Actions → New repository secret. Until then the run is skipped with a notice. Staging secrets (set once with
 `npx wrangler -c wrangler.toml secret put NAME --env staging`): `STAGING_TEST_PRIVATE_JWK`, `OWNER_EMAILS`. Never
-`SLACK_WEBHOOK_URL` on staging.
+`SLACK_WEBHOOK_URL` or `RESEND_API_KEY` on staging (`npm run check:staging` also refuses staging crons).
 
 The npm scripts call wrangler with `-c wrangler.toml` (a habit from when this lived inside the website repo; harmless).
 App files are bundled into the Worker script (`[[rules]]` in `wrangler.toml`); a new file in `public/` must be added
