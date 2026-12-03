@@ -1,5 +1,5 @@
-// Layout check on the key pages at phone, tablet and desktop widths (e2e/layout.mjs, the same helper as the Asset
-// Library's): no horizontal scroll, no text on an ad preview inside a card, no clipped headings/labels/buttons, nothing
+// Layout check on the key pages at phone, tablet and desktop widths (e2e/layout.mjs, the shared helper from
+// overyondr-website-v1 scripts/layout.mjs): no horizontal scroll, no text on an ad preview inside a card, no clipped headings/labels/buttons, nothing
 // important under the feedback tab. Owner rule (handbook 13): previews and text never overlap; pages leave room for
 // the feedback tab. Viewer, editor and admin each see different buttons, so each role is checked.
 //   LAYOUT_WIDTHS=375,1440 to check other widths; LAYOUT_SHOTS=<dir> also saves a screenshot of every page (audits).

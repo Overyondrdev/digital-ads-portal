@@ -262,12 +262,12 @@ STAGING_TEST_SESSION_KEY=... npm run e2e:staging   # Playwright: journeys, permi
 STAGING_TEST_SESSION_KEY=... npm run seed:staging  # empty staging and load the sample campaigns
 ```
 
-**Layout check** (`e2e/layout.mjs`, the same helper as the Asset Library's, run by `e2e/layout.spec.mjs` for the viewer,
+**Layout check** (`e2e/layout.mjs`, the shared helper from overyondr-website-v1 `scripts/layout.mjs`, run by `e2e/layout.spec.mjs` for the viewer,
 editor and admin at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a screenshot
 of each page): Campaigns, every campaign tab, the ads grid and matrix, an ad's details, the text editor, the review
 queue, People, help and the tour's first steps. It fails on horizontal scroll; text on an ad preview, image or svg in the
 same card (`.card`, `.ccard`, `.thumb`, `.rq-row`, `.file`…; the selection checkbox is an overlay on purpose); a heading,
-label, button or link clipped without an ellipsis (text in a scroll box counts as reachable); and anything to press or
+label, button or link clipped without an ellipsis (text in a scroll box counts as reachable, line-clamped text only as far as it shows); and anything to press or
 read in the strip at the right edge where the feedback tab sits. It measures boxes, not pixels. The rule behind it
 (handbook 13): previews and text never overlap, and pages leave room for the feedback tab (`--tab-room` in
 `public/app.css`: 52px, 40px on phones). `E2E_CHROME=/usr/bin/google-chrome` uses an installed Chrome (Claude cloud

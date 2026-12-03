@@ -1,6 +1,7 @@
 // Layout check: "previews and text never overlap; leave room for the feedback tab" (Yondr UI, handbook 13).
-// Self-contained so other portals can copy this file as it is: only @playwright/test, no app imports.
-//
+// The shared layout helper (overyondr-website-v1 scripts/layout.mjs) with @playwright/test's expect, and three
+// additions: `root` checks inside a Shadow DOM (the feedback widget), text cut off by a line clamp is not counted as
+// lying on a preview, and text inside a scroll box is reachable (not clipped).
 //   import { expectCleanLayout } from './layout.mjs';
 //   await expectCleanLayout(page, 'home at 375');           // fails with a readable list of problems
 //
@@ -11,8 +12,9 @@
 //   3. clipping: a visible heading, label, button, link or pill whose text is cut off (wider than its box, or outside
 //      an `overflow: hidden` ancestor) without `text-overflow: ellipsis`;
 //   4. the feedback tab: a heading, link, button, field or label reaching into the strip at the right edge where the
-//      feedback widget's tab sits. Content in normal flow is checked horizontally only (scrolling can bring anything
-//      level with the tab), fixed/sticky content against the tab's real position. Modal dialogs are above the tab.
+//      feedback widget's tab sits (pass `tabStrip: { wide: 0, narrow: 0 }` on a page without the widget).
+// `root`: a shadow host's selector (e.g. '#yondr-feedback') checks inside that Shadow DOM instead of the page: the
+// feedback widget's own panel, tab and toolbar. Its launcher tab is then checked against the widget's other fixed parts.
 // Deterministic: it measures boxes, never pixels or screenshots.
 import { expect } from '@playwright/test';
 
@@ -29,6 +31,7 @@ export const LAYOUT_DEFAULTS = {
   tabStrip: { wide: 44, narrow: 34, narrowMax: 480 },
   // Ignore these entirely (e.g. the staging ribbon, the widget itself).
   ignore: '#yondr-feedback, .stg-ribbon, [data-layout-ignore]',
+  root: '',
 };
 
 /** Measure the page; returns a list of problems (empty when the layout is clean). */
@@ -36,6 +39,9 @@ export async function layoutProblems(page, opts = {}) {
   const o = { ...LAYOUT_DEFAULTS, ...opts, tabStrip: { ...LAYOUT_DEFAULTS.tabStrip, ...(opts.tabStrip || {}) } };
   return page.evaluate((o) => {
     const out = [];
+    const R = o.root ? document.querySelector(o.root)?.shadowRoot : document;
+    if (!R) return [`layout: no shadow root at ${o.root}`];
+    if (o.root) o.ignore = '[data-layout-ignore]';
     const vw = document.documentElement.clientWidth;
     const vh = window.innerHeight;
     const T = 1; // tolerance in px (sub-pixel rounding)
@@ -80,6 +86,16 @@ export async function layoutProblems(page, opts = {}) {
       }
       return { left, top, right, bottom };
     };
+    // A text box cut to what is shown: its own element's overflow box (line clamps) and every clipping ancestor's.
+    const shownText = (el, r) => {
+      const c = shownRect(el, r);
+      const s = getComputedStyle(el);
+      if (s.overflowX === 'visible' && s.overflowY === 'visible') return c;
+      const b = el.getBoundingClientRect();
+      return { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top), right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
+    };
+    // Text of an element and its visible descendants (visually hidden text, e.g. `.sr` / `.visually-hidden`, is skipped).
+    const ownText = (el) => [el, ...[...el.querySelectorAll('*')].filter(visible)].flatMap(textRects);
     const textEls = (root) => [...root.querySelectorAll('*')].filter((e) => !['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'].includes(e.tagName) && textRects(e).length && visible(e));
 
     // 1. Horizontal scroll
@@ -92,7 +108,7 @@ export async function layoutProblems(page, opts = {}) {
 
     // 2. Text over previews, within one card
     const MEDIA = `img, canvas, svg, video, picture, ${o.previews}`;
-    for (const card of document.querySelectorAll(o.cards)) {
+    for (const card of R.querySelectorAll(o.cards)) {
       if (!visible(card)) continue;
       const media = [...card.querySelectorAll(MEDIA)].filter((m) => visible(m) && !m.closest(o.overlays) && !(m.tagName === 'svg' && m.closest(o.previews) !== null && m.closest(o.previews) !== m));
       if (!media.length) continue;
@@ -101,20 +117,24 @@ export async function layoutProblems(page, opts = {}) {
         for (const m of media) {
           if (m.contains(t) || t.contains(m)) continue;
           const mr = shownRect(m);
-          if (textRects(t).some((r) => hit(r, mr))) { out.push(`overlap: ${name(t)} lies on ${name(m)} in ${name(card)}`); break; }
+          if (textRects(t).map((r) => shownText(t, r)).some((r) => hit(r, mr))) { out.push(`overlap: ${name(t)} lies on ${name(m)} in ${name(card)}`); break; }
         }
       }
     }
 
     // 3. Clipped headings, labels and controls
     const KEY = 'h1, h2, h3, h4, h5, h6, label, legend, th, button, a, summary, .btn, .chip, .pill, .count, [role="tab"], [data-clip-check]';
-    for (const el of document.querySelectorAll(KEY)) {
+    for (const el of R.querySelectorAll(KEY)) {
       if (!visible(el) || el.closest('dialog:not([open])')) continue;
       const s = getComputedStyle(el);
       if (s.textOverflow === 'ellipsis' || s.webkitLineClamp !== 'none' && s.webkitLineClamp) continue;
-      if (s.display !== 'inline' && s.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + T) { out.push(`clipped: ${name(el)} needs ${el.scrollWidth}px, has ${el.clientWidth}px`); continue; }
+      // Wider than its own box: only text counts (a decorative ::before/::after bleeding out of a tile is fine).
+      if (s.display !== 'inline' && s.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + T) {
+        const box = el.getBoundingClientRect();
+        if (ownText(el).some((r) => r.left < box.left - T || r.right > box.right + T)) { out.push(`clipped: ${name(el)} needs ${el.scrollWidth}px, has ${el.clientWidth}px`); continue; }
+      }
       // Text cut off by an overflow:hidden/clip ancestor.
-      const rects = [el, ...el.querySelectorAll('*')].flatMap(textRects);
+      const rects = ownText(el);
       if (!rects.length) continue;
       for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
         const as = getComputedStyle(a);
@@ -138,12 +158,13 @@ export async function layoutProblems(page, opts = {}) {
     const IMPORTANT = 'h1, h2, h3, h4, a, button, input, select, textarea, label, summary, .btn, .chip, .pill, [role="button"], [role="tab"]';
     const pinned = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
     const seen = new Set();
-    for (const el of document.querySelectorAll(IMPORTANT)) {
+    for (const el of R.querySelectorAll(IMPORTANT)) {
       if (!visible(el) || el.closest('dialog[open], dialog:not([open])')) continue;
+      if (o.root && (!launcher || !tab.width || launcher.contains(el) || el.contains(launcher))) continue; // the widget: only its tab vs its other parts
       if ([...seen].some((s) => s.contains(el))) continue;
       // What matters is what you read or press: the glyphs (headings, links) or the control's box (buttons, fields).
       const isControl = /^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(el.tagName) || el.matches('.btn, .chip, .pill, [role="button"], [role="tab"]');
-      const boxes = isControl ? [el.getBoundingClientRect()] : [el, ...el.querySelectorAll('*')].flatMap(textRects);
+      const boxes = isControl ? [el.getBoundingClientRect()] : ownText(el);
       const shown = boxes.map((b) => shownRect(el, b)).filter((b) => b.right - b.left > T && b.bottom - b.top > T); // scrolled-away parts don't count
       if (!shown.length) continue;
       const under = pinned(el)
@@ -155,7 +176,7 @@ export async function layoutProblems(page, opts = {}) {
   }, o);
 }
 
-/** Assert a clean layout; `label` says where (page and width) in the failure message. */
+/** Assert a clean layout; `label` says where (page and width) in the message. */
 export async function expectCleanLayout(page, label, opts) {
   const problems = await layoutProblems(page, opts);
   expect(problems, `layout problems on ${label}:\n  ${problems.join('\n  ')}`).toEqual([]);
