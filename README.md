@@ -39,6 +39,13 @@ Bypass for ads.overyondrdev.com and its tokens are not accepted.
 `public/help.js` send the header; browsers send the Origin. Same rule as the other portals (`X-Yondr-Feedback`,
 `X-Yondr-Assets`, `X-Yondr-Ops`). Signed-out requests still get the 401 first.
 
+**One exception: `GET /api/ops/health`** (Yondr Ops' deep health check, its README "Deep health checks"). It needs no
+session but the header `X-Ops-Token` equal to the Worker secret **`OPS_HEALTH_TOKEN`** (compared in constant time; the
+same random value is `ADS_OPS_HEALTH_TOKEN` on `yondr-ops`). It reads one row of `ads` and answers `{ ok, db_ms }`,
+nothing else. A missing or wrong token, or no secret set, is a 401 JSON whoever is signed in. Staging has no token
+(always 401). Rotating: a new `openssl rand -hex 32`, set on both Workers (`npx wrangler -c wrangler.toml secret put
+OPS_HEALTH_TOKEN`); until both match, Ops shows the check failing.
+
 **`src/yondr-session.js` is a copy**: the source of truth is `overyondr-website-v1/auth/src/session.js`, and every
 overyondrdev.com site must use an identical copy. If the sign-in changes there, copy the file here unchanged (the
 website's README lists every copy). `workers_dev` and `preview_urls` are off, and the R2 bucket is private: files are
