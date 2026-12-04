@@ -19,6 +19,7 @@ import { getSettings, isAuthor, settingsApi } from './settings';
 import { isStaging, stagingRoute, withRibbon } from './staging';
 import { requestReview, reviewOutcome, reviewQueue, sendReminders } from './review';
 import { quietly, retry } from './resilience.js';
+import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './ops-roles';
 
 interface Env {
   AD_ASSETS: R2Bucket;
@@ -737,6 +738,8 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
   if (seg[0] === 'help' && seg[1] === 'contacts' && m === 'GET') return helpContacts(env);
   if (seg[0] === 'help' && seg[1] === 'feedback' && m === 'POST') return helpFeedback(request, env, who);
   if (seg[0] === 'users') return usersApi(request, env, who, seg[1], ctx);
+  // Roles from Yondr Ops: admins only, their own session (src/ops-roles.ts).
+  if (seg[0] === 'ops' && seg[1] === 'roles' && seg.length === 2) return opsRoles(request, env, who);
   if (seg[0] === 'settings' && seg.length === 1) return settingsApi(request, env, who);
   // Deleted items: admins only.
   if (seg[0] === 'archive') {
@@ -790,6 +793,9 @@ function csrfOk(request: Request, env: Env, url: URL): boolean {
   const origin = request.headers.get('origin');
   if (!origin) return false;
   if (origin === url.origin) return true;
+  // Yondr Ops' role changes (src/ops-roles.ts) come from the Ops Worker with the person's own session; this path only.
+  // No CORS is ever sent, so a page in a browser can't make this call.
+  if (origin === OPS_ORIGIN && url.pathname === OPS_ROLES_PATH) return true;
   // Local development only (DEV_EMAIL is never set on a deployed Worker): any localhost port.
   try { return !!env.DEV_EMAIL && ['localhost', '127.0.0.1'].includes(new URL(origin).hostname); } catch { return false; }
 }

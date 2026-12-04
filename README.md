@@ -37,7 +37,8 @@ Bypass for ads.overyondrdev.com and its tokens are not accepted.
 `X-Yondr-Ads: 1` and an `Origin` equal to the site's own (`csrfOk()` in `src/index.ts`; localhost too, only with
 `DEV_EMAIL`). Otherwise it's a 403 before anything is read or written. The app's `api()` helper (`public/app.js`) and
 `public/help.js` send the header; browsers send the Origin. Same rule as the other portals (`X-Yondr-Feedback`,
-`X-Yondr-Assets`, `X-Yondr-Ops`). Signed-out requests still get the 401 first.
+`X-Yondr-Assets`, `X-Yondr-Ops`). Signed-out requests still get the 401 first. The only other Origin accepted is
+`https://ops.overyondrdev.com`, on `PUT /api/ops/roles` only ("Roles from Yondr Ops").
 
 **One exception: `GET /api/ops/health`** (Yondr Ops' deep health check, its README "Deep health checks"). It needs no
 session but the header `X-Ops-Token` equal to the Worker secret **`OPS_HEALTH_TOKEN`** (compared in constant time; the
@@ -66,6 +67,24 @@ Owners (the `OWNER_EMAILS` Worker secret: comma-separated emails, set with
 Person fields (a campaign's and a placement's **Owner**, and **Give someone access** on the People page) use the shared Yondr people
 picker (`https://auth.overyondrdev.com/people-picker.js`, loaded in `public/index.html`; inputs marked `data-people`):
 type a letter or two and pick from up to 6 people in the Yondr directory. The server-side checks are unchanged.
+
+### Roles from Yondr Ops
+
+Owners can also manage these roles in **Ops → People & roles** (owner's decision, 4 Dec 2026: one place for every
+portal's roles). Ops never writes this database: it calls the library's own endpoint over its service binding, with the
+person's own `yondr_session` (nothing else of theirs), `X-Yondr-Ads: 1` and `Origin: https://ops.overyondrdev.com`
+(`src/ops-roles.ts`; `csrfOk()` accepts that origin on this path only, and no CORS is sent, so only the Ops Worker can
+make the call):
+
+| Method + path | What |
+| --- | --- |
+| `GET /api/ops/roles` | `{ portal: 'ads', roles: [{ id, label, admin }], none_label: 'Viewer (no role)', hint, people: [{ email, name, role, locked, granted_by, granted_at }] }`: editors and admins; owners from `OWNER_EMAILS` with `locked: 'secret'` |
+| `PUT /api/ops/roles` | `{ email, role }` (`'editor'`, `'admin'` or `null` = Viewer) → `{ ok, changed, people }` |
+
+Only **admins** here may use it (owners are always admins; editors and viewers get 403). Owners from `OWNER_EMAILS`
+can't be changed (409), nobody changes their own role (403), and the last admin stays (409; with the self rule it is a
+backstop). Each change is in the activity log (`role_set` / `role_removed`) with `"via": "ops"` and who made it, and the
+person is notified as when an admin changes it here.
 
 ## Review rules (enforced by the Worker)
 
