@@ -163,6 +163,8 @@ jobs:
             3. Never edit: src/auth.ts, src/roles.ts, src/ops-roles.ts, src/staging.ts, src/test-people.*, any *session.js or
                *session.d.ts, migrations/, seed/, scripts/, e2e/, .github/, wrangler config, package.json or lockfiles,
                tsconfig.json, CLAUDE.md, SECURITY.md, .gitignore/.gitattributes/.editorconfig.
+               Nor the tests of those areas (test files named after auth, access, sign-in, session, http, staging, roles,
+               ops, schema, rules, worker, render or usage) or test helpers: add a new test file instead.
             4. At most 10 files and 200 changed lines in total. No binary files, no symlinks.
             5. Verify: run `npm run check`, `npm test` and `npx wrangler -c wrangler.toml deploy --dry-run --outdir dist`
                (all must pass).
