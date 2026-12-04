@@ -326,6 +326,27 @@ The npm scripts call wrangler with `-c wrangler.toml` (a habit from when this li
 App files are bundled into the Worker script (`[[rules]]` in `wrangler.toml`); a new file in `public/` must be added
 to `src/static.ts`.
 
+## Auto-fix
+
+Yondr Ops can fix **objective bugs** reported with the feedback widget, and build what an **owner** asks for with
+**Implement** in the feedback tool, automatically: Ops opens a GitHub issue labelled `autofix`, the `autofix.yml`
+workflow lets Claude Code edit files and run `npm run check`, `npm test` and the dry-run bundle, and a separate step
+checks the change mechanically (at most 10 files and 200 lines; no binaries) before it opens a pull request.
+`autofix-guard.yml` checks it again and tells Ops; `autofix-report.yml` tells Ops when it merged or its CI failed.
+
+- **Never changed automatically:** sign-in (`src/auth.ts`, the session copy), roles (`src/roles.ts`,
+  `src/ops-roles.ts`), staging and its fictional people, `migrations/`, `seed/`, `scripts/`, `e2e/`, Wrangler/CI
+  config, dependencies, `tsconfig.json` and the tests of those areas.
+- **Nothing goes live without an owner:** each pull request waits for **Approve and publish** in Ops
+  (ops.overyondrdev.com → Auto-fixes). Staging first: try the branch on staging (`npm run deploy:staging` on the
+  `autofix/ops-<id>` branch) before approving; Ops asks the owner to confirm that.
+- **After the merge:** Workers Builds deploys the merge; Ops watches that build and the site, and reverts
+  automatically if anything breaks.
+- **Set-up (owner):** the org secrets `OPS_INGEST_TOKEN`, `ANTHROPIC_API_KEY` and `AUTOFIX_PR_TOKEN` and the org
+  variable `AUTOFIX_ACTORS` must include this repository; until then the workflow does nothing. Details, security and
+  the full flow: `Overyondrdev/yondr-ops` README "Auto-fix"; the owner's rules: overyondr-website-v1
+  docs/OPERATIONS.md §6.3 and handbook 07.
+
 ## CI and deploy
 
 - **CI** (`.github/workflows/ci.yml`, every pull request and push to `main`): `npm ci`, `npm run check` (strict
