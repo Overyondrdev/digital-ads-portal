@@ -39,6 +39,7 @@ interface Env {
   STAGING?: string; // "1" only on the staging twin ([env.staging] in wrangler.toml; src/staging.ts)
   STAGING_TEST_JWK?: string; // staging only: public key of the test sign-in
   STAGING_TEST_PRIVATE_JWK?: string; // staging only (secret): its private key
+  OPS_HEALTH_TOKEN?: string; // optional secret: lets Yondr Ops call GET /api/ops/health (same value as ADS_OPS_HEALTH_TOKEN there)
 }
 
 const STATUSES = ['in_review', 'approved', 'needs_changes', 'archived'];
@@ -793,8 +794,37 @@ function csrfOk(request: Request, env: Env, url: URL): boolean {
   try { return !!env.DEV_EMAIL && ['localhost', '127.0.0.1'].includes(new URL(origin).hostname); } catch { return false; }
 }
 
+// Yondr Ops' deep health check (its README "Deep health checks"): token-only, no session. One cheap read of the main
+// table, timed; the answer is { ok, db_ms } and nothing else (no personal data). Without the OPS_HEALTH_TOKEN secret,
+// or with a missing or wrong X-Ops-Token, it is a 401, whoever is signed in.
+const OPS_HEALTH = '/api/ops/health';
+async function digest(s: string): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+}
+/** Constant-time comparison (of SHA-256 digests, so the length of the token doesn't leak either). */
+async function tokenOk(given: string, expected: string | undefined): Promise<boolean> {
+  if (!expected || !given) return false;
+  const [a, b] = await Promise.all([digest(given), digest(expected)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+async function opsHealth(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'GET' || !(await tokenOk(request.headers.get('x-ops-token') || '', env.OPS_HEALTH_TOKEN)))
+    return err(401, 'Missing or wrong X-Ops-Token.');
+  try {
+    const started = Date.now();
+    await env.DB.prepare('SELECT 1 AS ok FROM ads LIMIT 1').first();
+    return json({ ok: true, db_ms: Date.now() - started });
+  } catch (e) {
+    console.error('ops health', e);
+    return json({ ok: false }, 503);
+  }
+}
+
 async function handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
+  if (url.pathname === OPS_HEALTH) return opsHealth(request, env);
   const email = await signedInEmail(request, env);
   // The staging twin's tools (test sign-in, reset, sample data, Outbox). A plain 404 in production: see src/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))

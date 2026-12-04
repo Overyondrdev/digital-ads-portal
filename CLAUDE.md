@@ -15,6 +15,8 @@ display ads; editors' copy changes re-render the ads in the browser. README.md d
 - `workers_dev` and `preview_urls` stay `false` in `wrangler.toml`: they would expose the portal without sign-in.
 - Sign-in is the shared Yondr Google sign-in (auth.overyondrdev.com), checked by `src/yondr-session.js`.
   That file is a **copy** of `overyondr-website-v1/auth/src/session.js` and must stay identical: never edit it here.
+- Sign-in on everything except the token-only `GET /api/ops/health` (Yondr Ops' deep check: `X-Ops-Token` equal to the
+  `OPS_HEALTH_TOKEN` secret, one read of `ads`, `{ ok, db_ms }` only; otherwise 401). Keep it free of personal data.
 
 ## How to ship a change
 1. Branch from `main`. `npm ci` (first time), make the change, `npm run check` (types, script syntax, staging guard
