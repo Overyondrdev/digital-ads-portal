@@ -147,6 +147,12 @@ Server-side rendering (Cloudflare Browser Rendering + Queues) would let people c
 first): A approves, N asks for changes (with an optional note sent as a comment), arrows step through. Selected ads can
 be approved or set to any status in one request (`PATCH /api/ads`).
 
+**Brief hiccups (`src/resilience.js`).** A passing D1 or R2 error doesn't show an error page: every read (`GET`/`HEAD`
+on `/api/*` and `/files/*`, and the role lookup on every request) is tried up to 3 times, and the app retries reads twice
+on a network error or a 5xx. Changes are never retried; they run once and the person sees the result. What follows a
+saved change (the activity log, last seen, the bell, Slack, email, review requests and outcomes) never fails it: a
+failure is logged and the change stands (`test/resilience.test.mjs`).
+
 ## Review flow (src/review.ts)
 
 | What | Who | How |
