@@ -7,6 +7,7 @@
 
 import { captureMessage, isStaging, type StagingEnv } from './staging';
 import { appUrl, sendEmail, type EmailEnv, type Mail } from './email';
+import { quietly, retry } from './resilience.js';
 
 export interface NotifyEnv extends EmailEnv { DB: D1Database; SLACK_WEBHOOK_URL?: string; OWNER_EMAILS?: string; STAGING?: string }
 export interface Note { kind: string; actor: string; setId?: string | null; adId?: string | null; text: string; slack?: boolean }
@@ -18,18 +19,27 @@ const json = (data: unknown, status = 200) =>
 // Editors and admins (including owners) – the people who act on suggestions and reviews.
 export async function editors(env: NotifyEnv): Promise<string[]> {
   const own = (env.OWNER_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const { results } = await env.DB.prepare("SELECT email FROM users WHERE role IN ('editor', 'admin')").all<{ email: string }>();
+  // Used to address notifications after a change is saved: retried, and if D1 still fails, the owners alone are told
+  // rather than failing the change.
+  const results = await quietly('editors', () => retry(() => env.DB.prepare("SELECT email FROM users WHERE role IN ('editor', 'admin')").all<{ email: string }>(), { label: 'editors' })
+    .then((r) => r.results), [] as { email: string }[]);
   return [...new Set([...own, ...results.map((r) => r.email)])];
 }
 
-/** Bell (and Slack) for `to`; with `mail`, also an email to mail.to (minus the person who acted). */
+/**
+ * Bell (and Slack) for `to`; with `mail`, also an email to mail.to (minus the person who acted).
+ * Never throws: notifications follow a change that is already saved, so a failure is logged and the change stands.
+ */
 export async function notify(env: NotifyEnv, to: string[], n: Note, ctx?: ExecutionContext, mail?: Mail & { to: (string | null | undefined)[] }) {
+  await quietly(`notify ${n.kind}`, () => deliver(env, to, n, ctx, mail));
+}
+async function deliver(env: NotifyEnv, to: string[], n: Note, ctx?: ExecutionContext, mail?: Mail & { to: (string | null | undefined)[] }) {
   const people = [...new Set(to)].filter((e) => e && e !== n.actor);
   if (people.length) {
     const ts = now();
-    await env.DB.batch(people.slice(0, 200).map((email) =>
+    await quietly('bell', () => env.DB.batch(people.slice(0, 200).map((email) =>
       env.DB.prepare('INSERT INTO notifications (email, kind, actor, set_id, ad_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(email, n.kind, n.actor, n.setId ?? null, n.adId ?? null, n.text.slice(0, 500), ts)));
+        .bind(email, n.kind, n.actor, n.setId ?? null, n.adId ?? null, n.text.slice(0, 500), ts))));
   }
   const PORTAL = appUrl(env);
   const link = n.setId ? `${PORTAL}/c/${n.setId}/ads${n.adId ? '#ad=' + n.adId : ''}` : n.adId ? `${PORTAL}/#ad=${n.adId}` : PORTAL;
@@ -42,7 +52,7 @@ export async function notify(env: NotifyEnv, to: string[], n: Note, ctx?: Execut
     await captureMessage(env as unknown as StagingEnv, n.kind, n.text, link);
   } else if (env.SLACK_WEBHOOK_URL) {
     const post = fetch(env.SLACK_WEBHOOK_URL, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: `${n.text} <${link}|Open in the ad library>` }) }).catch(() => {});
+      body: JSON.stringify({ text: `${n.text} <${link}|Open in the ad library>` }) }).catch((e) => { console.error('slack', String(e?.message || e)); });
     if (ctx) ctx.waitUntil(post); else await post;
   }
 }

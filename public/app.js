@@ -102,15 +102,29 @@
   function copy(text, what) {
     (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast((what || 'Text') + ' copied'); }, function () { window.prompt('Copy this:', text); });
   }
+  function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   function api(path, opts) {
     opts = opts || {};
     var isForm = opts.body instanceof FormData;
-    return fetch('/api/' + path, {
-      method: opts.method || 'GET', credentials: 'same-origin', keepalive: !!opts.keepalive,
-      // X-Yondr-Ads: the Worker refuses changes without it (CSRF protection, src/index.ts csrfOk).
-      headers: opts.body && !isForm ? { 'content-type': 'application/json', 'x-yondr-ads': '1' } : { 'x-yondr-ads': '1' },
-      body: opts.body ? (isForm ? opts.body : JSON.stringify(opts.body)) : undefined,
-    }).then(function (r) {
+    var method = opts.method || 'GET';
+    // Reads are tried again twice on a network error or a 5xx, so a passing hiccup doesn't show an error.
+    // Changes are sent once: the person sees the result and decides.
+    var tries = method === 'GET' || method === 'HEAD' ? 3 : 1;
+    function attempt(i) {
+      return fetch('/api/' + path, {
+        method: method, credentials: 'same-origin', keepalive: !!opts.keepalive,
+        // X-Yondr-Ads: the Worker refuses changes without it (CSRF protection, src/index.ts csrfOk).
+        headers: opts.body && !isForm ? { 'content-type': 'application/json', 'x-yondr-ads': '1' } : { 'x-yondr-ads': '1' },
+        body: opts.body ? (isForm ? opts.body : JSON.stringify(opts.body)) : undefined,
+      }).then(function (r) {
+        if (r.status >= 500 && i < tries) return wait(400 * i).then(function () { return attempt(i + 1); });
+        return r;
+      }, function () {
+        if (i < tries) return wait(400 * i).then(function () { return attempt(i + 1); });
+        throw new Error('Can’t reach the ad library. Check your connection and try again.');
+      });
+    }
+    return attempt(1).then(function (r) {
       // Session expired: reload, which goes through the Yondr sign-in and comes back.
       if (r.status === 401) { location.reload(); throw new Error('Signing you in again…'); }
       return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || 'Something went wrong (' + r.status + ').'); return j; });

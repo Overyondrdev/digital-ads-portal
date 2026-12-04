@@ -18,6 +18,7 @@ import { editors, inbox, notify } from './notify';
 import { getSettings, isAuthor, settingsApi } from './settings';
 import { isStaging, stagingRoute, withRibbon } from './staging';
 import { requestReview, reviewOutcome, reviewQueue, sendReminders } from './review';
+import { quietly, retry } from './resilience.js';
 
 interface Env {
   AD_ASSETS: R2Bucket;
@@ -396,7 +397,7 @@ async function updateAd(request: Request, env: Env, id: string, who: Who, ctx: E
   if ('campaign_end' in b) { sets.push('campaign_end = ?'); args.push(date(b.campaign_end)); }
   if (!sets.length) return err(400, 'Nothing to change.');
   await env.DB.prepare(`UPDATE ads SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...args, now(), id).run();
-  if (b.status !== ad.status && (b.status === 'needs_changes' || b.status === 'approved')) await reviewOutcome(env, [id], b.status, who, ctx);
+  if (b.status !== ad.status && (b.status === 'needs_changes' || b.status === 'approved')) await quietly('review outcome', () => reviewOutcome(env, [id], b.status, who, ctx));
   return json({ ok: true });
 }
 
@@ -417,7 +418,7 @@ async function bulkStatus(request: Request, env: Env, who: Who, ctx: ExecutionCo
   const ts = now();
   await env.DB.batch(ids.map((id: string) => env.DB.prepare('UPDATE ads SET status = ?, updated_at = ? WHERE id = ?').bind(b.status, ts, id)));
   // Tell the authors about the ads whose status actually changed (bell + email; src/review.ts).
-  if (b.status === 'needs_changes' || b.status === 'approved') await reviewOutcome(env, rows.filter((r) => r.status !== b.status).map((r) => r.id), b.status, who, ctx);
+  if (b.status === 'needs_changes' || b.status === 'approved') await quietly('review outcome', () => reviewOutcome(env, rows.filter((r) => r.status !== b.status).map((r) => r.id), b.status, who, ctx));
   return json({ ok: true, count: ids.length });
 }
 
@@ -440,7 +441,7 @@ async function review(request: Request, env: Env, id: string, email: string, who
   if (v) await env.DB.prepare(`INSERT INTO reviews (ad_id, email, value, created_at) VALUES (?, ?, ?, ?)
       ON CONFLICT(ad_id, email) DO UPDATE SET value = excluded.value, created_at = excluded.created_at`).bind(id, email, v, now()).run();
   else await env.DB.prepare('DELETE FROM reviews WHERE ad_id = ? AND email = ?').bind(id, email).run();
-  if (v === -1) await reviewOutcome(env, [id], 'needs_changes', who, ctx);
+  if (v === -1) await quietly('review outcome', () => reviewOutcome(env, [id], 'needs_changes', who, ctx));
   const r = await env.DB.prepare('SELECT SUM(value = 1) AS up, SUM(value = -1) AS down FROM reviews WHERE ad_id = ?').bind(id).first<any>();
   return json({ up: r?.up || 0, down: r?.down || 0, mine: v });
 }
@@ -686,7 +687,7 @@ async function logRerender(request: Request, env: Env, setId: string, who: Who, 
   const uploaded = b.kind === 'upload';
   await log(env, who.email, uploaded ? 'ads_uploaded' : 'ads_rerendered', setId, { count, failed: Number(b.failed) || 0, changed: Array.isArray(b.changed) ? b.changed.slice(0, 40) : [] });
   // The campaign's reviewer (else every editor) is asked, in the bell and by email (src/review.ts).
-  if (count) await requestReview(env, setId, who.email, count, uploaded, count === 1 && typeof b.adId === 'string' && ID.test(b.adId) ? b.adId : null, ctx);
+  if (count) await quietly('review request', () => requestReview(env, setId, who.email, count, uploaded, count === 1 && typeof b.adId === 'string' && ID.test(b.adId) ? b.adId : null, ctx));
   return json({ ok: true });
 }
 
@@ -810,12 +811,16 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // answers, so it gets a 403 before anything is read or written.
   if (url.pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !csrfOk(request, env, url))
     return err(403, 'This request was blocked: it didn’t come from the ad library itself. Reload the page and try again.');
+  // Reads (GET/HEAD) only read, so a passing D1 or R2 hiccup is tried again (3 tries, src/resilience.js) instead of
+  // showing an error. Changes are never retried here: they run once, and the person sees the result.
+  const read = request.method === 'GET' || request.method === 'HEAD';
+  const once = <T>(fn: () => Promise<T>) => (read ? retry(fn, { label: `${request.method} ${url.pathname}` }) : fn());
   try {
-    if (url.pathname.startsWith('/api/')) return await api(request, env, url.pathname.slice(5), email, ctx);
+    if (url.pathname.startsWith('/api/')) return await once(() => api(request, env, url.pathname.slice(5), email, ctx));
     if (url.pathname.startsWith('/files/')) {
       const key = decodeURIComponent(url.pathname.slice(7));
       if (!/^sets\/[a-z0-9-]+\/[a-z0-9./_-]+$/.test(key) || key.includes('..')) return new Response('Not found', { status: 404 });
-      return await file(request, env, key, await whoIs(env, email));
+      return await once(async () => file(request, env, key, await whoIs(env, email)));
     }
   } catch (e) {
     console.error(e);
@@ -833,6 +838,6 @@ export default {
   },
   // The daily review reminder ([triggers] in wrangler.toml, weekdays; staging has no crons: POST /__staging/reminders).
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(sendReminders(env).then((r) => console.log('review reminders', JSON.stringify(r))));
+    ctx.waitUntil(sendReminders(env).then((r) => console.log('review reminders', JSON.stringify(r)), (e) => console.error('review reminders failed', e)));
   },
 } satisfies ExportedHandler<Env>;

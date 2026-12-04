@@ -6,6 +6,7 @@
 // Owners (the OWNER_EMAILS secret) are always admins and can't be changed from the portal.
 
 import { notify } from './notify';
+import { quietly, retry } from './resilience.js';
 
 export type Role = 'viewer' | 'editor' | 'admin';
 export const ROLES: Role[] = ['viewer', 'editor', 'admin'];
@@ -28,7 +29,8 @@ function defaultRole(env: RoleEnv): Role {
 
 export async function whoIs(env: RoleEnv, email: string): Promise<Who> {
   if (owners(env).includes(email)) return { email, role: 'admin', owner: true };
-  const row = await env.DB.prepare('SELECT role FROM users WHERE email = ?').bind(email).first<{ role: Role }>();
+  // Every request needs this read, so a passing D1 hiccup is retried (src/resilience.js).
+  const row = await retry(() => env.DB.prepare('SELECT role FROM users WHERE email = ?').bind(email).first<{ role: Role }>(), { label: 'role' });
   return { email, role: row && ROLES.includes(row.role) ? row.role : defaultRole(env), owner: false };
 }
 
@@ -66,15 +68,18 @@ export async function helpFeedback(request: Request, env: RoleEnv, me: Who) {
 }
 
 // Remember who has visited, so admins can find them on the People tab.
+// Bookkeeping only: a failed write is logged and never fails the page (src/resilience.js).
 export async function seen(env: RoleEnv, email: string) {
   const ts = now();
-  await env.DB.prepare(`INSERT INTO users (email, role, first_seen_at, last_seen_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(email) DO UPDATE SET last_seen_at = excluded.last_seen_at`).bind(email, defaultRole(env), ts, ts, ts, ts).run();
+  await quietly('last seen', () => env.DB.prepare(`INSERT INTO users (email, role, first_seen_at, last_seen_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET last_seen_at = excluded.last_seen_at`).bind(email, defaultRole(env), ts, ts, ts, ts).run());
 }
 
+// The activity log is written after the change itself, so a failed entry is logged and never fails the change (which
+// the person would then repeat).
 export async function log(env: RoleEnv, actor: string, action: string, target: string | null, detail: unknown = {}) {
-  await env.DB.prepare('INSERT INTO activity (actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(actor, action, target, JSON.stringify(detail).slice(0, 8000), now()).run();
+  await quietly('activity log', () => env.DB.prepare('INSERT INTO activity (actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(actor, action, target, JSON.stringify(detail).slice(0, 8000), now()).run());
 }
 
 // ------------------------------------------------------------------ People tab (admins)
