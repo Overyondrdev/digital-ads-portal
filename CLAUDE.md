@@ -27,6 +27,20 @@ display ads; editors' copy changes re-render the ads in the browser. README.md d
 4. Check ads.overyondrdev.com once Workers Builds has deployed, then deploy `main` to staging again.
 Never force-push `main`. Never commit `node_modules/`, `dist/`, `.wrangler/`, `.dev.vars` or secrets.
 
+## Auto-fix
+`.github/workflows/autofix.yml`, `autofix-guard.yml` and `autofix-report.yml` let Yondr Ops fix objective bugs from the
+feedback tool, and build an owner's **Implement** requests, automatically (rules: overyondr-website-v1
+docs/OPERATIONS.md §6.3; flow, setup and security: `Overyondrdev/yondr-ops` README "Auto-fix"). Only issues labelled
+`autofix` by the ops account (variable `AUTOFIX_ACTORS`) start them, and nothing runs until the `OPS_INGEST_TOKEN`,
+`ANTHROPIC_API_KEY` and `AUTOFIX_PR_TOKEN` secrets reach this repository. The builder runs `npm run check`, `npm test`
+and the dry-run bundle; it may never change sign-in (`src/auth.ts`, the session copy), roles (`src/roles.ts`,
+`src/ops-roles.ts`), staging and its fictional people, `migrations/`, `seed/`, `scripts/`, `e2e/`, Wrangler/CI config,
+dependencies, `tsconfig.json` and the tests of those areas (`FORBIDDEN`, checked twice). Its pull requests go live only
+after an owner's **Approve and publish** in Ops, which asks the owner to try the branch on staging first (`npm run
+deploy:staging`). Workers Builds deploys the merge; Ops watches that build and the site, and reverts automatically if
+anything breaks. Keep `FORBIDDEN` identical in `autofix.yml` and `autofix-guard.yml`; changes to these workflows go
+through the owner (CODEOWNERS `.github/`).
+
 ## Rules
 - The API enforces roles (`src/roles.ts`); the UI only hides. Every write goes through the `editor()` guard.
 - Viewers only ever receive approved ads: any new query on `ads` uses `visibleAds(who)` (`src/index.ts`), and files go
