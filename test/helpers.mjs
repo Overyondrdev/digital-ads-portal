@@ -2,7 +2,7 @@
 // D1 (all migrations applied) and R2, through wrangler's own API: no extra dependencies, no Cloudflare account.
 // Locally, DEV_EMAIL signs everyone in; the X-Dev-Email header picks who (src/auth.ts, local development only).
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,12 +14,20 @@ export const EDITOR = 'eddie.editor@overyondr.com';
 export const EDITOR2 = 'erin.editor@overyondr.com';
 export const VIEWER = 'vic.viewer@overyondr.com';
 
-/** Start the Worker. env: undefined (production config) or 'staging'. vars: extra bindings (plain text). */
-export async function startPortal({ env, vars = {} } = {}) {
+/**
+ * Start the Worker. env: undefined (production config) or 'staging'. vars: extra bindings (plain text).
+ * fonts: put these paths into the local YONDR_FONTS bucket first (a few stand-in bytes each, never the real files).
+ */
+export async function startPortal({ env, vars = {}, fonts = [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ads-portal-test-'));
   const db = env === 'staging' ? 'yondr-ad-portal-db-staging' : 'yondr-ad-portal-db';
-  execFileSync('npx', ['wrangler', '-c', 'wrangler.toml', 'd1', 'migrations', 'apply', db, '--local', '--persist-to', dir, ...(env ? ['--env', env] : [])],
-    { stdio: 'pipe', env: { ...process.env, CI: '1', WRANGLER_LOG: 'error' } });
+  const quiet = { stdio: 'pipe', env: { ...process.env, CI: '1', WRANGLER_LOG: 'error' } };
+  execFileSync('npx', ['wrangler', '-c', 'wrangler.toml', 'd1', 'migrations', 'apply', db, '--local', '--persist-to', dir, ...(env ? ['--env', env] : [])], quiet);
+  if (fonts.length) {
+    const stub = join(dir, 'stub.woff2');
+    writeFileSync(stub, Buffer.from('wOF2'));
+    for (const f of fonts) execFileSync('npx', ['wrangler', '-c', 'wrangler.toml', 'r2', 'object', 'put', `yondr-v1-licensed-fonts${f}`, '--local', '--persist-to', dir, '--file', stub, ...(env ? ['--env', env] : [])], quiet);
+  }
   const bindings = Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, { type: 'plain_text', value: v }]));
   const worker = await unstable_startWorker({ config: 'wrangler.toml', env, bindings, dev: { server: { port: 0 }, inspector: false, persist: dir, remote: false, logLevel: 'none' } });
   await worker.ready;

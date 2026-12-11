@@ -8,11 +8,13 @@
 //   /api/*       JSON API over D1 (DB): campaigns (/api/sets), ads, uploads, copy edits, reviews, comments, placements,
 //                supporting files, downloads, people
 //   /render/*    the ad template (generator/ad.html + fonts) the portal uses to re-render ads after copy edits
+//   /fonts/*     the licensed brand fonts (Exposure, Milling) from R2 (YONDR_FONTS), signed in only (./yondr-fonts.js)
 // Who can do what: src/roles.ts (viewer / editor / admin).
 
 import { serveStatic } from './static';
 import { signedInEmail } from './auth';
 import { loginUrl } from './yondr-session.js';
+import { serveFont } from './yondr-fonts.js';
 import { can, helpContacts, helpFeedback, log, seen, setTourRole, tourRole, usersApi, whoIs, type Who } from './roles';
 import { editors, inbox, notify } from './notify';
 import { getSettings, isAuthor, settingsApi } from './settings';
@@ -23,6 +25,7 @@ import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './ops-roles';
 
 interface Env {
   AD_ASSETS: R2Bucket;
+  YONDR_FONTS?: R2Bucket; // the licensed brand fonts (read only; src/yondr-fonts.js serves /fonts/* after the sign-in)
   DB: D1Database;
   YONDR_AUTH_PUBLIC_JWK?: string; // public key of the Yondr Google sign-in (src/auth.ts)
   ALLOWED_EMAIL_DOMAINS?: string; // email domains allowed to sign in
@@ -863,6 +866,8 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
     return err(500, 'Something went wrong. Please try again.');
   }
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+  // The brand fonts: only here, after the sign-in, same-origin (no CORS); never public (handbook 13 "Brand type").
+  if (url.pathname.startsWith('/fonts/')) return (await serveFont(request, env, { signedIn: !!email })) || serveStatic('/fonts/');
   return serveStatic(url.pathname);
 }
 

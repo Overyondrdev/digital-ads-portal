@@ -119,6 +119,15 @@ describe('config guard rails (scripts/check-staging.mjs)', () => {
     const out = stagingProblems(c).join('\n');
     for (const x of ['database', 'bucket', 'host', 'Worker name']) assert.match(out, new RegExp(x));
   });
+  test('the brand fonts bucket is the one both may bind, and only as YONDR_FONTS', () => {
+    const c = real();
+    assert.ok(c.r2_buckets.some((b) => b.binding === 'YONDR_FONTS') && c.env.staging.r2_buckets.some((b) => b.binding === 'YONDR_FONTS'));
+    c.env.staging.r2_buckets.find((b) => b.binding === 'YONDR_FONTS').binding = 'FONTS';
+    assert.match(stagingProblems(c).join('\n'), /yondr-v1-licensed-fonts may only be bound as YONDR_FONTS/);
+    const d = real();
+    d.env.staging.r2_buckets = d.env.staging.r2_buckets.filter((b) => b.binding === 'YONDR_FONTS');
+    assert.match(stagingProblems(d).join('\n'), /env.staging needs its own bucket/);
+  });
   test('staging with email, crons, Slack, public URLs or a private key fails', () => {
     const e = real();
     e.env.staging.vars.RESEND_API_KEY = 'x';

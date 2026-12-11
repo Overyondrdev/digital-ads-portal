@@ -12,7 +12,7 @@ mark { background: #e6ff99; color: inherit; border-radius: 3px; padding: 0 1px; 
 .hc-hero { position: relative; overflow: hidden; padding: clamp(36px, 6vw, 72px) clamp(20px, 5vw, 64px); border-radius: var(--yondr-radius); background: var(--yondr-forest); color: var(--yondr-offwhite); text-align: center; }
 .hc-hero::before { content: ''; position: absolute; width: 520px; height: 520px; right: -160px; top: -220px; border-radius: 50%; background: radial-gradient(closest-side, rgb(218 255 107 / .22), transparent); pointer-events: none; }
 .hc-hero .eyebrow { color: var(--yondr-lichen); }
-.hc-hero h1 { margin: 0 0 24px; font: 500 clamp(2.4rem, 6vw, 4.4rem)/1.02 var(--yondr-font-display); letter-spacing: -.02em; text-wrap: balance; }
+.hc-hero h1 { margin: 0 0 24px; font: var(--weight-h1) clamp(2.4rem, 6vw, 4.4rem)/1.02 var(--yondr-font-display); letter-spacing: var(--track-h1); text-wrap: balance; }
 .hc-hero h1 em { font-style: normal; color: var(--yondr-lichen); }
 .hc-search { position: relative; display: flex; align-items: center; gap: 10px; max-width: 680px; margin: 0 auto; padding: 8px 8px 8px 18px; border-radius: 999px; background: #fff; color: var(--yondr-moss);
              box-shadow: 0 20px 50px -24px rgb(0 0 0 / .5); border: 1.5px solid var(--yondr-stone); }
@@ -39,7 +39,7 @@ mark { background: #e6ff99; color: inherit; border-radius: 3px; padding: 0 1px; 
 .hc-sec { display: flex; flex-direction: column; gap: 6px; padding: 22px; border-radius: 18px; background: #fff; border: 1.5px solid var(--yondr-mist); text-decoration: none; color: var(--yondr-ink);
           transition: transform .25s var(--ease), border-color .2s, box-shadow .25s var(--ease); }
 .hc-sec:hover { transform: translateY(-3px); border-color: var(--yondr-stone); box-shadow: 0 22px 44px -28px rgb(28 48 11 / .55); }
-.hc-sec b { font: 500 21px/1.15 var(--yondr-font-display); color: var(--yondr-forest); margin-top: 6px; }
+.hc-sec b { font: var(--weight-h2) 21px/1.15 var(--font-h2); color: var(--yondr-forest); margin-top: 6px; }
 .hc-sec span:not(.hc-ico) { font-size: 14px; color: var(--yondr-moss); }
 .hc-sec small { margin-top: auto; padding-top: 8px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--yondr-sage); }
 .hc-ico { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--yondr-lichen); color: var(--yondr-forest); flex: none; }
@@ -50,13 +50,13 @@ mark { background: #e6ff99; color: inherit; border-radius: 3px; padding: 0 1px; 
 .hc-crumbs a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .hc-head { display: flex; gap: 16px; align-items: center; margin-bottom: 20px; }
 .hc-head .hc-ico { width: 56px; height: 56px; border-radius: 16px; }
-.hc-head h1, .hc-rh { margin: 0; font: 500 clamp(2rem, 4vw, 3rem)/1.05 var(--yondr-font-display); color: var(--yondr-forest); letter-spacing: -.015em; }
+.hc-head h1, .hc-rh { margin: 0; font: var(--weight-h1) clamp(2rem, 4vw, 3rem)/1.05 var(--yondr-font-display); color: var(--yondr-forest); letter-spacing: var(--track-h1); }
 .hc-rh { font-size: clamp(1.5rem, 3vw, 2.2rem); margin: 18px 0; }
 .hc-head p { margin: 6px 0 0; color: var(--yondr-moss); }
 .hc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .hc-result { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: 16px; background: #fff; border: 1.5px solid var(--yondr-mist); text-decoration: none; color: var(--yondr-ink); transition: border-color .2s, transform .2s var(--ease); }
 .hc-result:hover { border-color: var(--yondr-forest); transform: translateY(-2px); }
-.hc-result b { font: 500 19px/1.2 var(--yondr-font-display); color: var(--yondr-forest); }
+.hc-result b { font: var(--weight-h2) 19px/1.2 var(--font-h2); color: var(--yondr-forest); }
 .hc-r-sec { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--yondr-moss); }
 .hc-r-snip { font-size: 14px; color: var(--yondr-moss); }
 .hc-result .badge { align-self: flex-start; }
@@ -70,7 +70,7 @@ mark { background: #e6ff99; color: inherit; border-radius: 3px; padding: 0 1px; 
 .hc-side a[aria-current="page"] { background: var(--yondr-forest); color: var(--yondr-offwhite); font-weight: 600; }
 .hc-side-h { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 0 10px; font: 700 11.5px/1.3 var(--yondr-font-text); letter-spacing: .1em; text-transform: uppercase; color: var(--yondr-moss); }
 .hc-body { min-width: 0; }
-.hc-body h1 { margin: 10px 0 18px; font: 500 clamp(2rem, 4vw, 2.9rem)/1.06 var(--yondr-font-display); color: var(--yondr-forest); letter-spacing: -.015em; text-wrap: balance; }
+.hc-body h1 { margin: 10px 0 18px; font: var(--weight-h1) clamp(2rem, 4vw, 2.9rem)/1.06 var(--yondr-font-display); color: var(--yondr-forest); letter-spacing: var(--track-h1); text-wrap: balance; }
 .hc-prose { font-size: 17px; line-height: 1.65; max-width: 68ch; }
 .hc-prose p, .hc-prose ul, .hc-prose ol, .hc-prose table { margin: 0 0 16px; }
 .hc-prose ul, .hc-prose ol { padding-left: 22px; }
@@ -100,7 +100,7 @@ mark { background: #e6ff99; color: inherit; border-radius: 3px; padding: 0 1px; 
 
 /* ---------------------------------------------------------------- still stuck */
 .hc-stuck { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; margin: 40px 0 0; padding: 24px 28px; border-radius: 18px; background: var(--yondr-forest); color: var(--yondr-offwhite); }
-.hc-stuck h2 { margin: 0 0 4px; font: 500 24px/1.1 var(--yondr-font-display); }
+.hc-stuck h2 { margin: 0 0 4px; font: var(--weight-h2) 24px/1.1 var(--font-h2); }
 .hc-stuck p { margin: 0; color: var(--yondr-sage); }
 .hc-stuck a { color: var(--yondr-lichen); font-weight: 700; }
 .hc-stuck form { display: flex; gap: 8px; flex: 1; min-width: 260px; max-width: 480px; }
