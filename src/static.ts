@@ -2,6 +2,7 @@
 // Served by the Worker rather than Workers static assets so a deploy is one script upload.
 import indexHtml from '../public/index.html';
 import appCss from '../public/app.css';
+import yondrTypeCss from '../public/yondr-type.css';
 import appJs from '../public/app.js';
 import logoGreen from '../public/brand/yondr-dark-green.svg';
 import logoWhite from '../public/brand/yondr-off-white.svg';
@@ -31,6 +32,8 @@ const day = 'private, max-age=86400';
 export const STATIC: Record<string, File> = {
   '/': { body: indexHtml, type: 'text/html; charset=utf-8', cache: page },
   '/app.css': { body: appCss, type: 'text/css; charset=utf-8', cache: page },
+  // The brand type (overyondr-website-v1 scripts/shared/yondr-type.css, unchanged); its fonts: /fonts/* (src/yondr-fonts.js).
+  '/yondr-type.css': { body: yondrTypeCss, type: 'text/css; charset=utf-8', cache: page },
   '/app.js': { body: appJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/render.js': { body: renderJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/editor.js': { body: editorJs, type: 'text/javascript; charset=utf-8', cache: page },

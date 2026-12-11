@@ -15,6 +15,9 @@ display ads; editors' copy changes re-render the ads in the browser. README.md d
 - `workers_dev` and `preview_urls` stay `false` in `wrangler.toml`: they would expose the portal without sign-in.
 - Sign-in is the shared Yondr Google sign-in (auth.overyondrdev.com), checked by `src/yondr-session.js`.
   That file is a **copy** of `overyondr-website-v1/auth/src/session.js` and must stay identical: never edit it here.
+- Brand type (README "Sign-in" → Brand type): `src/yondr-fonts.js` and `public/yondr-type.css` are unchanged copies of
+  overyondr-website-v1 `scripts/shared/` (CI compares). The licensed font files are never in this repository; `/fonts/*`
+  comes from the read-only R2 binding `YONDR_FONTS`, signed in only. The app UI only: never the ads (`generator/ad.html`).
 - Sign-in on everything except the token-only `GET /api/ops/health` (Yondr Ops' deep check: `X-Ops-Token` equal to the
   `OPS_HEALTH_TOKEN` secret, one read of `ads`, `{ ok, db_ms }` only; otherwise 401). Keep it free of personal data.
 

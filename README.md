@@ -52,6 +52,16 @@ overyondrdev.com site must use an identical copy. If the sign-in changes there, 
 website's README lists every copy). `workers_dev` and `preview_urls` are off, and the R2 bucket is private: files are
 only served through the Worker.
 
+**Brand type** (Exposure and Milling from 205TF; overyondr-website-v1 handbook 13 "Brand type"). The app and the help
+center load `/yondr-type.css` first: H1 Exposure [-20], H2 Milling Triplex 1.5mm, eyebrows, the header label and
+buttons Exposure [-50], body Milling Triplex 1mm. The font files are licensed, so they are never in this repository
+(`npm run check` fails on any 205TF font file); the Worker serves them at `/fonts/*` from the private R2 bucket
+`yondr-v1-licensed-fonts` (binding `YONDR_FONTS`, read only, production and staging: the one bucket staging may share,
+`scripts/staging-rules.mjs`) **after the sign-in**, same-origin only (no CORS, `Cross-Origin-Resource-Policy:
+same-origin`, `private` caching). `src/yondr-fonts.js` and `public/yondr-type.css` are unchanged copies of
+`scripts/shared/fonts.js` and `yondr-type.css` in overyondr-website-v1 (CI compares). **The ads are not set in them**:
+`generator/ad.html` and `/render/*` keep their own open-licence fonts, because ad files are public deliverables.
+
 ## Roles
 
 | Role | Can |

@@ -48,6 +48,12 @@ crons = ["35 13 * * 1-5"]
 binding = "AD_ASSETS"
 bucket_name = "yondr-ad-portal-assets"
 
+# The licensed brand fonts (Exposure, Milling; 205TF), shared by every signed-in tool and read only here
+# (src/yondr-fonts.js serves /fonts/* after the sign-in). Never in the repository (public); handbook 13 "Brand type".
+[[r2_buckets]]
+binding = "YONDR_FONTS"
+bucket_name = "yondr-v1-licensed-fonts"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "yondr-ad-portal-db"
@@ -87,6 +93,11 @@ enabled = true
 [[env.staging.r2_buckets]]
 binding = "AD_ASSETS"
 bucket_name = "yondr-ad-portal-assets-staging"
+
+# The same read-only brand fonts as production (no data in it; scripts/staging-rules.mjs allows only this one).
+[[env.staging.r2_buckets]]
+binding = "YONDR_FONTS"
+bucket_name = "yondr-v1-licensed-fonts"
 
 [[env.staging.d1_databases]]
 binding = "DB"
