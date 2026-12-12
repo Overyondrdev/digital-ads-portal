@@ -82,6 +82,15 @@ describe('reset, sample data and roles', () => {
     assert.match(page.body, /aria-label="Staging"/);
     assert.match(page.body, /<title>\[STAGING\] /);
   });
+  test("pages load the feedback tool's staging twin, never the live one, and are sent no-transform (no beacon)", async () => {
+    for (const path of ['/', '/help']) {
+      const page = await as(P.viewer, 'GET', path);
+      assert.equal(page.status, 200, path);
+      assert.match(page.body, /https:\/\/staging-feedback\.overyondrdev\.com\/widget\.js/, path);
+      assert.doesNotMatch(page.body, /https:\/\/feedback\.overyondrdev\.com\/widget\.js/, path);
+      assert.match(page.headers.get('cache-control'), /no-transform/, path);
+    }
+  });
 });
 
 describe('a test session is never accepted outside staging', () => {

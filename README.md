@@ -290,6 +290,9 @@ the ribbon, the Outbox, production refusing test sessions, and the config guard 
 (`src/staging.ts`):
 
 - a red **STAGING · test data** ribbon on every page;
+- **the feedback tool's staging twin**: pages load `https://staging-feedback.overyondrdev.com/widget.js` instead of the
+  live widget (rewritten in `withRibbon`), so feedback tried on staging never lands in live feedback; pages are sent with
+  `Cache-Control: … no-transform`, so Cloudflare doesn't add the zone's Web Analytics beacon (console noise);
 - **no Slack, no email**: messages and emails are kept in the **Outbox** (`/__staging/outbox`);
 - **no crons**: `POST /__staging/reminders` (CI key; optional `{days}`) runs the daily review reminder now;
 - a **test sign-in** for the test people (below) and the **Staging tools** page (`/__staging/`);
