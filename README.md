@@ -5,7 +5,7 @@
 The Yondr ad library at **https://ads.overyondrdev.com**, organised by **campaign**: open a campaign, then find its ads
 (search, filters, grid or matrix), download them (one, a selection or a kit), review and approve them, comment and
 suggest changes, edit their copy (the ads re-render), upload new ones, keep its supporting files and, optionally, log
-where its ads run (placements). A bell keeps people posted.
+where its ads run (placements). Notifications in the sidebar keep people posted.
 
 It is its own Cloudflare Worker (`yondr-ad-portal`), separate from the website (`overyondr-website-v1`: overyondrdev.com,
 `www`, `v1`, `v2`). It moved here from that repository's `ad-portal/` folder with its full history (November 2026).
@@ -52,9 +52,22 @@ overyondrdev.com site must use an identical copy. If the sign-in changes there, 
 website's README lists every copy). `workers_dev` and `preview_urls` are off, and the R2 bucket is private: files are
 only served through the Worker.
 
+**UI kit** (overyondr-website-v1 handbook 13 "UI kit"; owner's decision, 12 Dec 2026). The app and the help center use
+the warm "A" look and the light collapsible sidebar: `public/yondr-ui.css`, `public/yondr-shell.js` and
+`public/yondr-avatar.js` are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares them byte for byte;
+bundled through `src/static.ts`). The sidebar (`mountShell()` in `public/app.js`, `mountShell()` in `public/help.js`)
+holds All campaigns, Review (editors, with the count), People (admins), Notifications (count), the active campaigns,
+**Find a campaign** (the switcher), **New campaign** (editors), Help (the help menu: help center, tour, roles) and Sign
+out; `[` folds it to a 64 px rail (remembered per person), and on phones it is a drawer behind the menu button. Every
+person shown (owners, reviewers, comment authors, activity, People & permissions) gets their Google photo, else first
+and last initials (`YondrAvatar`; photos come from auth.overyondrdev.com, so staging shows initials). Light only for now
+(`<html data-theme="light">`). The ads themselves are never styled by the kit. There is no Content-Security-Policy
+header on this Worker yet (a separate hardening task); when one is added it needs `img-src https://lh3.googleusercontent.com`
+and `connect-src https://auth.overyondrdev.com` for the avatars.
+
 **Brand type** (Exposure and Milling from 205TF; overyondr-website-v1 handbook 13 "Brand type"). The app and the help
-center load `/yondr-type.css` first: H1 Exposure [-20], H2 Milling Triplex 1.5mm, eyebrows, the header label and
-buttons Exposure [-50], body Milling Triplex 1mm. The font files are licensed, so they are never in this repository
+center load `/yondr-type.css`, then `/yondr-ui.css`: soft type, Milling 1mm regular with Exposure [-20] for H1, at most
+two weights. The font files are licensed, so they are never in this repository
 (`npm run check` fails on any 205TF font file); the Worker serves them at `/fonts/*` from the private R2 bucket
 `yondr-v1-licensed-fonts` (binding `YONDR_FONTS`, read only, production and staging: the one bucket staging may share,
 `scripts/staging-rules.mjs`) **after the sign-in**, same-origin only (no CORS, `Cross-Origin-Resource-Policy:

@@ -4,6 +4,9 @@ import indexHtml from '../public/index.html';
 import appCss from '../public/app.css';
 import yondrTypeCss from '../public/yondr-type.css';
 import appJs from '../public/app.js';
+import yondrUiCss from '../public/yondr-ui.css';
+import yondrShellJs from '../public/yondr-shell.js';
+import yondrAvatarJs from '../public/yondr-avatar.js';
 import logoGreen from '../public/brand/yondr-dark-green.svg';
 import logoWhite from '../public/brand/yondr-off-white.svg';
 import fraunces400 from '../public/brand/fonts/fraunces-latin-400-normal.woff2';
@@ -34,6 +37,11 @@ export const STATIC: Record<string, File> = {
   '/app.css': { body: appCss, type: 'text/css; charset=utf-8', cache: page },
   // The brand type (overyondr-website-v1 scripts/shared/yondr-type.css, unchanged); its fonts: /fonts/* (src/yondr-fonts.js).
   '/yondr-type.css': { body: yondrTypeCss, type: 'text/css; charset=utf-8', cache: page },
+  // The UI kit (overyondr-website-v1 scripts/shared/, unchanged copies; handbook 13 "UI kit"): the warm look, the
+  // collapsible sidebar and Google avatars. CI compares them byte for byte.
+  '/yondr-ui.css': { body: yondrUiCss, type: 'text/css; charset=utf-8', cache: page },
+  '/yondr-shell.js': { body: yondrShellJs, type: 'text/javascript; charset=utf-8', cache: page },
+  '/yondr-avatar.js': { body: yondrAvatarJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/app.js': { body: appJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/render.js': { body: renderJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/editor.js': { body: editorJs, type: 'text/javascript; charset=utf-8', cache: page },

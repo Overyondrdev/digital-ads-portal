@@ -20,13 +20,13 @@ window.YONDR_HELP = {
       body: `<p>The ad library is where Yondr’s display ads live: every ad in every size, ready to preview, download and use, with the copy and specs that go with them.</p>
 <p>It’s organised by <b>campaign</b>, like <i>Harvard Study 2026</i>. The <a href="#campaigns-page">Campaigns page</a> (the home page) shows them all; open one and everything in it is on its tabs:</p>
 <ul><li><b>Overview</b>: review progress, dates, owner, links and recent activity.</li><li><b>Ads</b>: the ads themselves, grouped by size or headline.</li><li><b>Copy &amp; specs</b>: the ad text for each platform and the specs.</li><li><b>Files</b>: source images and supporting files.</li><li><b>Placements</b> (optional): where the ads run.</li><li>Editors also see <b>Edit copy</b>.</li></ul>
-<p>Admins also see <b>People</b> at the top right.</p>` },
+<p>The <b>sidebar</b> on the left has All campaigns, Review (editors), People (admins), Notifications, the active campaigns, <b>Find a campaign</b> and Help. <kbd>[</kbd> folds it to icons and back; on a phone it opens from the menu button.</p>` },
     { id: 'sign-in', section: 'start', roles: 'all', title: 'Signing in', keys: 'login log in google account sign out session',
       body: `<ol><li>Go to <b>ads.overyondrdev.com</b>.</li><li>Choose your <b>Yondr Google account</b> (your @overyondr.com address) when Google asks.</li><li>You come straight back to the library.</li></ol>
-<p>You stay signed in for 12 hours, across all of Yondr’s preview sites. To sign out, use <b>Sign out</b> at the top right (it signs you out of those sites too).</p>
+<p>You stay signed in for 12 hours, across all of Yondr’s preview sites. To sign out, use <b>Sign out</b> at the bottom of the sidebar (it signs you out of those sites too).</p>
 <p class="tip">Only @overyondr.com addresses can sign in. If yours doesn’t work, see <a href="#cant-sign-in">I can’t sign in</a>.</p>` },
     { id: 'roles', section: 'start', roles: 'all', title: 'Viewer, editor and admin: what you can do', keys: 'permissions role access rights what can i do',
-      body: `<p>Your role is shown next to your email at the top right.</p>
+      body: `<p>Your role is shown under your name at the bottom of the sidebar.</p>
 <table><thead><tr><th>Role</th><th>Can</th></tr></thead><tbody>
 <tr><td><span class="badge">Viewer</span></td><td>Browse <b>approved</b> ads, download them (one, a selection or all), copy the ad text, comment and suggest changes. Everyone starts as a viewer. Ads still in review or needing changes only appear once an editor approves them.</td></tr>
 <tr><td><span class="badge editor">Editor</span></td><td>Everything viewers can do, plus create, edit and archive campaigns, edit every piece of text on the ads: headlines, taglines, descriptions, the stat, the button and the source line (the ads re-render), upload ads and files, replace files, set status and run dates, approve, and log placements.</td></tr>
@@ -34,7 +34,7 @@ window.YONDR_HELP = {
 <p>Need more access? Ask an admin (listed at the bottom of every help page).</p>` },
     { id: 'tour', section: 'start', roles: 'all', title: 'Taking the tour again', keys: 'tutorial walkthrough onboarding intro guide',
       body: `<p>The tour runs on your first visit, and again (shorter) when your role changes, to show what’s new for you.</p>
-<p>Replay it any time: <b>Help → Take the tour</b> at the top of the library, or <a href="/?tour=1">start it now</a>.</p>` },
+<p>Replay it any time: <b>Help → Take the tour</b> in the sidebar, or <a href="/?tour=1">start it now</a>.</p>` },
 
     // ------------------------------------------------------------------ Campaigns
     { id: 'campaigns', section: 'campaigns', roles: 'all', title: 'What a campaign is', keys: 'campaign ad set group project harvard what is',
@@ -44,10 +44,10 @@ window.YONDR_HELP = {
     { id: 'campaigns-page', section: 'campaigns', roles: 'all', title: 'The Campaigns page', keys: 'home page cards grid list all campaigns filter search status archived continue',
       body: `<p>The library opens on <b>Campaigns</b>: a card for each one with one of its ads (animated, if it has motion ads), its status (Active, Planned, Ended), dates, a one-line summary and how many of its ads are approved, in review or need changes. Click a card to open the campaign.</p>
 <ul><li><b>Continue where you left off</b> takes you straight back to the last campaign you opened, on the tab you were on.</li><li>With several campaigns, <b>search</b> and the <b>status</b> filter narrow the list.</li><li>Archived campaigns are hidden: choose <b>Show archived</b> (or <b>Archived</b>) to see them.</li></ul>
-<p><b>Ad library</b> at the top left always brings you back here.</p>` },
+<p><b>All campaigns</b> in the sidebar always brings you back here.</p>` },
     { id: 'ad-sets', section: 'campaigns', roles: 'all', title: 'Moving between campaigns', keys: 'switch campaign change campaign breadcrumb menu jump ad set back all campaigns',
       body: `<p>At the top of every campaign is a breadcrumb: <b>All campaigns › <i>campaign name</i></b>.</p>
-<ul><li><b>All campaigns</b> goes back to the Campaigns page.</li><li>Click the <b>campaign name</b> to switch: type a few letters, use <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd> (or click). You land on the same tab in the other campaign. <kbd>Esc</kbd> closes it.</li></ul>
+<ul><li><b>All campaigns</b> goes back to the Campaigns page.</li><li><b>Find a campaign</b>, at the top of the sidebar, opens the same switcher from anywhere; active campaigns are also listed in the sidebar.</li><li>Click the <b>campaign name</b> to switch: type a few letters, use <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd> (or click). You land on the same tab in the other campaign. <kbd>Esc</kbd> closes it.</li></ul>
 <p>The browser’s back and forward buttons work too, and every campaign and tab has its own address (like <code>/c/harvard-study-2026/ads</code>) you can bookmark or share.</p>` },
     { id: 'campaign-overview', section: 'campaigns', roles: 'all', title: 'A campaign’s overview', keys: 'overview progress approved in review summary links activity owner dates',
       body: `<p>A campaign opens on its <b>Overview</b>:</p>
@@ -120,15 +120,15 @@ window.YONDR_HELP = {
     // ------------------------------------------------------------------ Comments & reviews
     { id: 'comment', section: 'feedback', roles: 'all', title: 'Commenting on an ad', keys: 'comment feedback note design copy problem idea question',
       body: `<p>Open an ad, scroll to <b>Comments</b>, pick a kind (Design, Copy, Problem, Idea, Question, Love it), write your comment and choose <b>Post comment</b>. Everyone can see comments.</p>` },
-    { id: 'notifications', section: 'feedback', roles: 'all', title: 'Notifications (the bell)', keys: 'notifications bell alerts slack email inbox notified told unread',
-      body: `<p>The bell at the top shows what needs you:</p>
+    { id: 'notifications', section: 'feedback', roles: 'all', title: 'Notifications', keys: 'notifications bell alerts slack email inbox notified told unread',
+      body: `<p><b>Notifications</b> in the sidebar shows what needs you (a count when there’s something new):</p>
 <ul><li><span class="badge editor">Editors</span>: suggestions and comments, and “needs changes”. Ads that need review go to the campaign’s <a href="#campaign-reviewer">reviewer</a>, or to every editor if it has none.</li><li>If you uploaded or last edited an ad: comments on it, and when it’s approved or sent back for changes.</li><li>Reviewers: a reminder each weekday morning about ads that have waited too long.</li><li>Everyone: when your role changes.</li></ul>
-<p>Each one shows which campaign it’s about; click it to open the ad in its campaign (a reminder opens the <a href="#review-page">review queue</a>). <b>Mark all read</b> clears the count. The bell checks for news every minute.</p>
+<p>Each one shows which campaign it’s about; click it to open the ad in its campaign (a reminder opens the <a href="#review-page">review queue</a>). <b>Mark all read</b> clears the count. It checks for news every minute.</p>
 <p><b>Email.</b> Review requests, the reminder, “approved” and “needs changes” also come by email from <b>ads@overyondrdev.com</b> (“Yondr Ad Library”), once your admins have switched email on. Comments stay in the bell. Your admins can also send notifications to a Slack channel.</p>` },
     { id: 'suggest-change', section: 'feedback', roles: 'all', title: 'Suggesting a change to an ad', keys: 'suggest change request edit wording viewer',
       body: `<p>Open the ad and choose <b>Suggest a change</b>. It opens a <b>Copy</b> comment on that ad: say what it should say instead. Editors see an <b>Edit text</b> link right on your comment.</p>` },
     { id: 'review-page', section: 'feedback', roles: 'editor', title: 'The review queue: every ad waiting, oldest first', keys: 'review queue waiting backlog approve all bulk oldest reminder count campaigns i review',
-      body: `<p>The Campaigns page shows how many ads are waiting (“82 ads waiting for review”); click it, or <b>Review</b> at the top, to open the <b>review queue</b>. It lists every ad in review in every campaign, <b>oldest first</b>, with how long each has waited (red once it’s past the reminder).</p>
+      body: `<p>The Campaigns page shows how many ads are waiting (“82 ads waiting for review”); click it, or <b>Review</b> in the sidebar, to open the <b>review queue</b>. It lists every ad in review in every campaign, <b>oldest first</b>, with how long each has waited (red once it’s past the reminder).</p>
 <ul><li><b>Approve</b> or <b>Needs changes</b> on a row decides that ad.</li><li><b>Select all</b> (or tick some) and <b>Approve selected</b> approves them in one go. <b>Needs changes</b> sends the selected ones back.</li><li><b>Campaigns I review</b> shows only campaigns where you’re the <a href="#campaign-reviewer">reviewer</a>; the campaign menu narrows it to one campaign.</li><li>Click an ad’s picture to open it in its campaign (to comment or look closer).</li></ul>
 <p>Whoever uploaded or last edited each ad hears the outcome (bell and email). Viewers only see approved ads, so each approval puts an ad in their hands.</p>` },
     { id: 'review-queue', section: 'feedback', roles: 'editor', title: 'The review queue and approving in bulk', keys: 'review queue approve all bulk keyboard shortcuts needs changes',
@@ -186,7 +186,7 @@ window.YONDR_HELP = {
 
     // ------------------------------------------------------------------ Admin
     { id: 'people', section: 'admin', roles: 'admin', title: 'Giving people roles', keys: 'people permissions access add user promote editor admin viewer remove name search directory',
-      body: `<ol><li>Choose <b>People</b> at the top right of the library.</li><li>Under <b>Give someone access</b>, start typing their name (or @overyondr.com email), pick them from the list, pick a role and choose <b>Save</b>. Or change anyone’s role from the list.</li></ol>
+      body: `<ol><li>Choose <b>People</b> in the sidebar.</li><li>Under <b>Give someone access</b>, start typing their name (or @overyondr.com email), pick them from the list, pick a role and choose <b>Save</b>. Or change anyone’s role from the list.</li></ol>
 <p>They don’t need to have visited first. Next time they sign in, a short tour shows them what they can now do. Setting someone back to viewer removes their extra access.</p>` },
     { id: 'review-setting', section: 'admin', roles: 'admin', title: 'How reviews work (settings: approvers, email, reminders)', keys: 'setting separate reviewer four eyes approve own self approval process email reminder days digest',
       body: `<p>On the People page, <b>How reviews work</b> has these settings (each change is logged under Recent changes):</p>

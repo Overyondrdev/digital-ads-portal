@@ -17,14 +17,14 @@
       { go: 'campaign', sel: '[data-camp-tabs]', title: 'Everything for this campaign', text: 'Overview shows progress and links. Ads, Copy & specs and Files have the rest. Placements (optional) logs where the ads run.' },
       { go: 'campaign:ads', sel: '[data-toolbar]', title: 'Find ads fast', text: 'Search, or filter by version, size, headline and status. Matrix shows the whole campaign on one screen.' },
       { go: 'campaign:ads', sel: '.card', title: 'Open, download, select', text: 'Click an ad for details and comments, the download button to download it, or tick several (or use Download kit) to get a zip.' },
-      { sel: '[data-help-btn]', title: 'Need anything else?', text: 'Help has answers to everything, and this tour.' },
+      { sel: '.y-sb [data-y-id="help"], .y-mbar-menu', title: 'Need anything else?', text: 'Help, in the sidebar, has answers to everything, and this tour.' },
     ],
     editor: [
-      { go: 'campaign:ads', sel: '.card .btn.forest', title: 'Edit any ad', text: 'Click Edit to change an ad’s text with a live preview; it updates in the background. Review, at the top, lists every ad waiting for approval across campaigns, oldest first.', pad: 6 },
-      { go: 'home', sel: '[data-new-campaign]', title: 'Start a new campaign', text: 'Give it a name, dates, an owner and links, then upload its ads. When it’s over, archive it: nothing is deleted.' },
+      { go: 'campaign:ads', sel: '.card .btn.forest', title: 'Edit any ad', text: 'Click Edit to change an ad’s text with a live preview; it updates in the background. Review, in the sidebar, lists every ad waiting for approval across campaigns, oldest first.', pad: 6 },
+      { go: 'home', sel: '.y-sb-action, .y-mbar-menu', title: 'Start a new campaign', text: 'Give it a name, dates, an owner and links, then upload its ads. When it’s over, archive it: nothing is deleted.' },
     ],
     admin: [
-      { sel: '[data-people-link]', title: 'Give people access', text: 'On People, type a name to find someone and make them a viewer, editor or admin. There you also set how reviews work and restore anything that was deleted.' },
+      { sel: '.y-sb [data-y-id="people"], .y-mbar-menu', title: 'Give people access', text: 'On People, type a name to find someone and make them a viewer, editor or admin. There you also set how reviews work and restore anything that was deleted.' },
     ],
   };
   var NEW_TITLE = { editor: 'You’re now an editor', admin: 'You’re now an admin' };
@@ -74,7 +74,13 @@
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
   }
-  function target() { var s = steps[at]; return s.sel ? document.querySelector(s.sel) : null; }
+  // The first visible match of a step's selector (e.g. the sidebar item, or the phone's menu button when the sidebar is a drawer).
+  function find(sel) {
+    var all = sel ? document.querySelectorAll(sel) : [];
+    for (var k = 0; k < all.length; k++) if (visible(all[k])) return all[k];
+    return all[0] || null;
+  }
+  function target() { var s = steps[at]; return s.sel ? find(s.sel) : null; }
   function place() {
     if (!root) return;
     var s = steps[at], el = target(), vw = window.innerWidth, vh = window.innerHeight;
@@ -104,7 +110,7 @@
     ready.then(function (ok) { return new Promise(function (r) { setTimeout(function () { r(ok); }, s.go ? 120 : 0); }); }).then(function (ok) {
       busy = false;
       if (!root) return;
-      if (ok === false || (s.sel && !s.wide && !visible(document.querySelector(s.sel)))) return go(i + dir, dir);
+      if (ok === false || (s.sel && !s.wide && !visible(find(s.sel)))) return go(i + dir, dir);
       show(i);
     }, function () { busy = false; if (root) go(i + dir, dir); });
   }
