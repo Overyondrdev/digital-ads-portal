@@ -138,6 +138,9 @@
       me: { email: me, name: fullName(me), role: roleLabel },
     });
     shell.roleLabel = roleLabel;
+    // The tool name goes home like All campaigns; on phones it closes the drawer too.
+    var toolLink = $('.y-sb .y-sb-tool');
+    if (toolLink) toolLink.addEventListener('click', function () { if (shell) shell.closeDrawer(); });
     ['inbox', 'help'].forEach(function (id) { var it = $('.y-sb [data-y-id="' + id + '"]'); if (it) it.setAttribute('aria-haspopup', id === 'help' ? 'menu' : 'dialog'); });
     markShell();
     // Sticky rows sit under the phone's menu bar (no top bar on wider screens).
