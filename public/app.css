@@ -871,3 +871,8 @@ table.spec th, table.matrix thead th { font-weight: 400; color: var(--y-sub); }
 .specs dd { min-width: 0; }
 .specs .y-person { display: flex; max-width: 100%; align-items: flex-start; }
 .specs .y-person > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+
+/* Workaround for a known UI kit bug (until the canonical fix lands in overyondr-website-v1 scripts/shared): in the
+   phone drawer with a saved rail choice, the kit leaves the list unscrollable and squashes its group labels. */
+.y-sb-nav > * { flex: none; }
+@media (max-width: 720px) { :root.y-rail .y-sb-nav { overflow-y: auto; overflow-x: hidden; } }
