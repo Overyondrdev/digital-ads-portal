@@ -210,7 +210,7 @@ code.key{display:block;padding:12px;background:#F4F9D1;border-radius:8px;font-si
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 form{margin:0}
 </style></head><body>${RIBBON}<main><p class="muted"><a href="/">← Ad library (staging)</a> · <a href="/__staging/">Staging tools</a> · <a href="/__staging/outbox">Outbox</a></p>${body}</main></body></html>`,
-    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } },
+    { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-robots-tag': 'noindex' } },
   );
 }
 
@@ -218,15 +218,26 @@ form{margin:0}
 export const RIBBON =
   '<div role="note" aria-label="Staging" style="position:fixed;z-index:2147483646;left:50%;bottom:10px;transform:translateX(-50%);max-width:calc(100% - 24px);box-sizing:border-box;background:#B3261E;color:#fff;font:700 13px/1.3 Arial,sans-serif;letter-spacing:.04em;padding:7px 14px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.25);text-align:center;pointer-events:auto">STAGING · test data, not the live ad library · <a href="/__staging/outbox" style="color:#fff">Outbox</a> · <a href="/__staging/" style="color:#fff">Staging tools</a></div>';
 
+/** The feedback tool's staging twin: staging pages load its widget, so nothing from staging reaches live feedback. */
+export const STAGING_FEEDBACK = 'https://staging-feedback.overyondrdev.com';
+
 /** Add the ribbon to an HTML response (staging only). */
 export async function withRibbon(res: Response): Promise<Response> {
   if (!(res.headers.get('content-type') || '').includes('text/html') || !res.body) return res;
   const html = await res.text();
   if (html.includes('aria-label="Staging"')) return new Response(html, res);
-  const out = html.replace(/<title>/i, '<title>[STAGING] ').replace(/<body([^>]*)>/i, (m) => m + RIBBON);
+  const out = html
+    .replace(/<title>/i, '<title>[STAGING] ')
+    .replace(/<body([^>]*)>/i, (m) => m + RIBBON)
+    // The feedback widget from the feedback tool's staging twin (never the live tool from staging).
+    .replace('https://feedback.overyondrdev.com/widget.js', `${STAGING_FEEDBACK}/widget.js`);
   const headers = new Headers(res.headers);
   headers.delete('etag');
   headers.delete('content-length');
+  // no-transform: Cloudflare then leaves the page as it is and doesn't add its Web Analytics beacon (a zone setting for
+  // overyondrdev.com): console noise on every staging page, nothing measured.
+  const cc = headers.get('cache-control');
+  headers.set('cache-control', cc ? (/no-transform/i.test(cc) ? cc : `${cc}, no-transform`) : 'no-cache, no-transform');
   return new Response(out, { status: res.status, headers });
 }
 
