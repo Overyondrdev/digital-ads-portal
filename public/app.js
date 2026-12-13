@@ -128,7 +128,7 @@
     var groups = [{ items: main }];
     if (live.length) groups.push({ label: 'Campaigns', items: live.map(function (x) { return { id: 'c:' + x.id, label: x.name, color: x.status === 'active' ? 'moss' : 'sage', href: campUrl(x.id) }; }) });
     shell = window.YondrShell.mount({
-      tool: 'Ad library', home: '/', user: me,
+      tool: 'Ad library', toolIcon: 'ads', home: '/', user: me,
       logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' },
       search: { label: 'Find a campaign', onClick: later(function () { openSwitcher('search'); }) },
       action: isEditor() ? { label: 'New campaign', icon: 'plus', onClick: later(function () { campaignSetForm(null); }) } : null,
