@@ -49,7 +49,7 @@ test('viewer, first visit: the full tour once; it opens a campaign and comes bac
   await shot(page, 'ads-step2-1280');
   await page.keyboard.press('ArrowRight');
   await expect(title(page)).toHaveText('Need anything else?');
-  await page.getByRole('button', { name: 'Done' }).click();
+  await card(page).getByRole('button', { name: 'Done', exact: true }).click();
   await expect(card(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/$/);
   await expect.poll(async () => (await progress(page)).completed_at, { timeout: 10_000 }).toBeTruthy();
@@ -64,7 +64,7 @@ test('editor: Skip counts as seen; Help > Take the tour replays it with Review a
   await page.goto('/');
   await expect(card(page)).toBeVisible();
   await expect(page.locator('.yt-count')).toHaveText('1 of 4');
-  await page.getByRole('button', { name: 'Skip' }).click();
+  await card(page).getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(card(page)).toHaveCount(0);
   await expect.poll(async () => (await progress(page)).seen_version, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   await page.reload();
@@ -84,12 +84,12 @@ test('admin: People; a new step after a version bump is a mini tour, once', asyn
   await expect(page.locator('.yt-count')).toHaveText('1 of 5');
   for (let i = 0; i < 4; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300); }
   await expect(title(page)).toHaveText('Give people access');
-  await page.getByRole('button', { name: 'Done' }).click();
+  await card(page).getByRole('button', { name: 'Done', exact: true }).click();
   await page.context().addInitScript(BUMP);
   await page.goto('/');
   await expect(page.getByRole('dialog', { name: 'Something new' })).toBeVisible();
   await expect(page.locator('.yt-count')).toHaveText('New · 1 of 1');
-  await page.getByRole('button', { name: 'Got it' }).click();
+  await card(page).getByRole('button', { name: 'Got it', exact: true }).click();
   await expect.poll(async () => (await progress(page)).seen_version, { timeout: 10_000 }).toBe(2);
   await page.reload();
   await page.waitForTimeout(1500);
@@ -105,7 +105,7 @@ test('phone: a bottom card, no sideways scroll', async ({ browser }) => {
   expect(box.y + box.height).toBeGreaterThan(812 - 60);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await shot(page, 'ads-phone-375');
-  await page.getByRole('button', { name: 'Skip' }).click();
+  await card(page).getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(card(page)).toHaveCount(0);
   await page.context().close();
 });
