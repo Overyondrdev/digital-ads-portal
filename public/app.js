@@ -91,6 +91,71 @@
   function svg(n) { var t = document.createElement('template'); t.innerHTML = ICON[n]; return t.content.firstChild; }
   function kb(n) { return Math.round(n / 1000) + ' KB'; }
   function person(email) { if (!email) return 'Someone'; var n = email.split('@')[0].split(/[._-]/)[0]; return n.charAt(0).toUpperCase() + n.slice(1); }
+  // A person's full name from their address when the directory hasn't named them: sam.rivers@… -> Sam Rivers.
+  function fullName(email) {
+    if (!email) return 'Someone';
+    return email.split('@')[0].split(/[._-]+/).filter(Boolean).map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' ');
+  }
+  // Every person shown gets their Google photo, else their first and last initials (UI kit yondr-avatar.js).
+  function avatar(email, size) {
+    if (!email || !window.YondrAvatar) return null;
+    return window.YondrAvatar.el(email, { name: fullName(email), size: size || 'sm' });
+  }
+  // Avatar + name, e.g. in the campaign's About panel and the comments. extra: text after the name.
+  function personEl(email, extra, size) {
+    return h('span', { class: 'y-person' }, [avatar(email, size || 'xs'), h('span', { text: (email ? person(email) : 'Someone') + (extra || '') })]);
+  }
+  // ---------------------------------------------------------------- the sidebar (UI kit shell, handbook 13 "UI kit")
+  // All campaigns, Review (editors) and People (admins), the active campaigns, Notifications; Help, Sign out and you at
+  // the bottom; Find a campaign and New campaign (editors) at the top. The sidebar only hides; the API enforces roles.
+  var shell = null, shellItems = {};
+  // A count and its spoken label ("3 to review"): the shell keeps our item objects, so the label is updated with it.
+  function shellCount(id, n, words) {
+    if (!shell || !shellItems[id]) return;
+    shellItems[id].countLabel = n + ' ' + words;
+    shell.setCount(id, n);
+  }
+  // Sidebar buttons run after the phone's drawer has closed (it hands focus back to the menu button when it closes).
+  function later(fn) { return function () { setTimeout(fn, 0); }; }
+  var SIGN_OUT = 'https://auth.overyondrdev.com/logout?return=https%3A%2F%2Fads.overyondrdev.com%2F';
+  function mountShell(roleLabel) {
+    if (shell || !window.YondrShell || !me) return;
+    var live = sets.filter(function (x) { return x.status === 'active' || x.status === 'planned'; }).slice(0, 6);
+    var main = [{ id: 'home', label: 'All campaigns', icon: 'grid', href: '/' }];
+    if (isEditor()) main.push(shellItems.review = { id: 'review', label: 'Review', icon: 'approve', href: '/review', count: reviewN, countLabel: reviewN + ' to review' });
+    if (isAdmin()) main.push({ id: 'people', label: 'People', icon: 'users', href: '/people' });
+    main.push(shellItems.inbox = { id: 'inbox', label: 'Notifications', icon: 'bell', count: inboxN, countLabel: inboxN + ' unread', onClick: later(function () { togglePop('inbox', 'inbox'); }) });
+    var groups = [{ items: main }];
+    if (live.length) groups.push({ label: 'Campaigns', items: live.map(function (x) { return { id: 'c:' + x.id, label: x.name, color: x.status === 'active' ? 'moss' : 'sage', href: campUrl(x.id) }; }) });
+    shell = window.YondrShell.mount({
+      tool: 'Ad library', home: '/', user: me,
+      logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' },
+      search: { label: 'Find a campaign', onClick: later(function () { openSwitcher('search'); }) },
+      action: isEditor() ? { label: 'New campaign', icon: 'plus', onClick: later(function () { campaignSetForm(null); }) } : null,
+      groups: groups,
+      foot: [{ id: 'help', label: 'Help', icon: 'help', onClick: later(function () { togglePop('help-menu', 'help'); }) },
+        { id: 'signout', label: 'Sign out', icon: 'signout', href: SIGN_OUT }],
+      me: { email: me, name: fullName(me), role: roleLabel },
+    });
+    shell.roleLabel = roleLabel;
+    // The tool name goes home like All campaigns; on phones it closes the drawer too.
+    var toolLink = $('.y-sb .y-sb-tool');
+    if (toolLink) toolLink.addEventListener('click', function () { if (shell) shell.closeDrawer(); });
+    ['inbox', 'help'].forEach(function (id) { var it = $('.y-sb [data-y-id="' + id + '"]'); if (it) it.setAttribute('aria-haspopup', id === 'help' ? 'menu' : 'dialog'); });
+    markShell();
+    // Sticky rows sit under the phone's menu bar (no top bar on wider screens).
+    var bar = $('.y-mbar');
+    var setTop = function () { document.documentElement.style.setProperty('--top-h', (bar && bar.offsetHeight ? Math.ceil(bar.getBoundingClientRect().height) : 0) + 'px'); };
+    setTop();
+    if (bar && window.ResizeObserver) new ResizeObserver(setTop).observe(bar);
+    if (window.YondrAvatar) window.YondrAvatar.load().catch(function () {});
+  }
+  function markShell() {
+    if (!shell) return;
+    var r = parse();
+    shell.setActive(r.view === 'campaign' ? 'c:' + r.id : r.view === 'home' ? 'home' : r.view);
+  }
+
   function ago(iso) {
     var s = (Date.now() - new Date(iso).getTime()) / 1000;
     if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s / 60) + ' min ago'; if (s < 86400) return Math.floor(s / 3600) + ' h ago';
@@ -338,9 +403,9 @@
       h('dl', { class: 'specs' }, [
         h('dt', { text: 'Status' }), h('dd', {}, [campPill(s.status)]),
         h('dt', { text: 'Dates' }), h('dd', { text: dates(s.start_date, s.end_date) || 'Not set' }),
-        h('dt', { text: 'Owner' }), h('dd', { text: s.owner_email ? person(s.owner_email) + ' (' + s.owner_email + ')' : 'Not set' }),
-        h('dt', { text: 'Reviewer' }), h('dd', { text: s.reviewer_email ? person(s.reviewer_email) + ' (' + s.reviewer_email + ')' : 'Every editor' }),
-        h('dt', { text: 'Created' }), h('dd', { text: person(s.created_by) + ', ' + fmtDate(String(s.created_at).slice(0, 10)) }),
+        h('dt', { text: 'Owner' }), h('dd', s.owner_email ? {} : { text: 'Not set' }, s.owner_email ? [personEl(s.owner_email, ' (' + s.owner_email + ')')] : null),
+        h('dt', { text: 'Reviewer' }), h('dd', s.reviewer_email ? {} : { text: 'Every editor' }, s.reviewer_email ? [personEl(s.reviewer_email, ' (' + s.reviewer_email + ')')] : null),
+        h('dt', { text: 'Created' }), h('dd', {}, [personEl(s.created_by, ', ' + fmtDate(String(s.created_at).slice(0, 10)))]),
       ]),
       links.length ? h('ul', { class: 'ov-links' }, links.map(function (l) {
         return h('li', {}, [h('a', { href: l[0], target: '_blank', rel: 'noopener' }, [h('span', { text: host(l[0]) }), svg('link')])]);
@@ -391,15 +456,15 @@
     }
   }
   function activityPanel() {
-    var items = (D.activity || []).map(function (a) { return { at: a.created_at, text: sayActivity(a) }; })
+    var items = (D.activity || []).map(function (a) { return { at: a.created_at, text: sayActivity(a), by: a.actor }; })
       .concat((D.comments || []).map(function (c) {
-        return { at: c.created_at, text: person(c.author_email) + (c.type === 'content' ? ' suggested a change on ' : ' commented on ') + (c.ad_title || 'an ad'), quote: c.body, ad: c.ad_id };
+        return { at: c.created_at, text: person(c.author_email) + (c.type === 'content' ? ' suggested a change on ' : ' commented on ') + (c.ad_title || 'an ad'), quote: c.body, ad: c.ad_id, by: c.author_email };
       }))
       .sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, 8);
     return h('section', { class: 'panel ov-activity', 'aria-labelledby': 'ov-act-h' }, [
       h('h3', { id: 'ov-act-h', text: 'Recent activity' }),
       items.length ? h('ul', { class: 'fb-list' }, items.map(function (i) {
-        return h('li', {}, [h('div', { class: 'by' }, [h('b', { text: i.text }), '· ' + ago(i.at),
+        return h('li', {}, [h('div', { class: 'by' }, [avatar(i.by, 'xs'), h('b', { text: i.text }), '· ' + ago(i.at),
           i.ad && byId(i.ad) ? h('button', { type: 'button', class: 'linkbtn', style: 'margin-left:auto', text: 'Open ad', onclick: function () { openDetail(i.ad); } }) : null]),
           i.quote ? h('p', { text: '“' + i.quote + '”' }) : null]);
       })) : h('p', { class: 'hint', text: 'Nothing yet. Uploads, copy edits and comments show up here.' }),
@@ -854,7 +919,7 @@
     r.items.forEach(function (i) {
       var t = FB_TYPES.find(function (x) { return x[0] === i.type; });
       var ad = byId(i.ad_id);
-      ul.appendChild(h('li', {}, [h('div', { class: 'by' }, [h('b', { text: person(i.author_email) }), '· ' + ago(i.created_at), h('span', { class: 'pill', text: t ? t[1] : 'Other' }),
+      ul.appendChild(h('li', {}, [h('div', { class: 'by' }, [avatar(i.author_email, 'xs'), h('b', { text: person(i.author_email) }), '· ' + ago(i.created_at), h('span', { class: 'pill', text: t ? t[1] : 'Other' }),
         isEditor() && ad && i.type === 'content' ? h('button', { type: 'button', class: 'linkbtn', style: 'margin-left:auto', onclick: function () { editHere(ad); } }, [svg('pen'), 'Edit text']) : null]),
         h('p', { text: i.body })]));
     });
@@ -862,7 +927,9 @@
     if (who) {
       var up = r.reviews.filter(function (x) { return x.value === 1; }).map(function (x) { return person(x.email); });
       var dn = r.reviews.filter(function (x) { return x.value === -1; }).map(function (x) { return person(x.email); });
-      who.textContent = [up.length ? 'Approved by ' + up.join(', ') : '', dn.length ? 'Changes asked by ' + dn.join(', ') : ''].filter(Boolean).join(' · ');
+      who.textContent = '';
+      if (r.reviews.length) who.appendChild(h('span', { class: 'y-av-stack' }, r.reviews.slice(0, 5).map(function (x) { return avatar(x.email, 'xs'); })));
+      who.appendChild(document.createTextNode([up.length ? 'Approved by ' + up.join(', ') : '', dn.length ? 'Changes asked by ' + dn.join(', ') : ''].filter(Boolean).join(' · ')));
     }
   }
   function loadComments(c) { api('ads/' + c.id + '/comments').then(function (r) { if (detailId === c.id) paintComments(r); }).catch(function () {}); }
@@ -1113,7 +1180,7 @@
         h('summary', {}, [
           h('div', {}, [h('p', { class: 'cname', text: k.name }), h('div', { class: 'cmeta' }, [h('span', { class: 'pill ' + k.status, text: CSTATUS[k.status] }),
             h('span', { text: CHANNELS[k.channel] || k.channel }), dates(k.start_date, k.end_date) ? h('span', { text: dates(k.start_date, k.end_date) }) : null,
-            k.owner_email ? h('span', { text: 'Owner: ' + person(k.owner_email) }) : null])]),
+            k.owner_email ? h('span', { class: 'y-person', title: 'Owner: ' + k.owner_email }, [avatar(k.owner_email, 'xs'), h('span', { text: person(k.owner_email) })]) : null])]),
           h('div', { class: 'nads' }, [String(ads.length), h('small', { text: ads.length === 1 ? 'ad' : 'ads' })]),
         ]),
         h('div', { class: 'camp-body' }, [
@@ -1271,17 +1338,31 @@
     if (!detailDlg.open || detailDlg._edit || /input|textarea|select/i.test(e.target.tagName)) return;
     if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1);
   });
-  // The header is sticky: publish its height as --top-h so sticky toolbars sit under it and anchors/focus scroll clear of it.
-  (function () {
-    var top = document.querySelector('header.top');
-    if (!top || !window.ResizeObserver) return;
-    new ResizeObserver(function () { document.documentElement.style.setProperty('--top-h', Math.ceil(top.getBoundingClientRect().height) + 'px'); }).observe(top);
-  })();
-  // The bell and Help menus open just below their button (the header wraps onto several rows on phones).
-  [['inbox', '[data-bell]'], ['help-menu', '[data-help-btn]']].forEach(function (x) {
-    var menu = document.getElementById(x[0]), btn = $(x[1]);
-    menu.addEventListener('beforetoggle', function (e) { if (e.newState === 'open') menu.style.top = Math.round(btn.getBoundingClientRect().bottom + 8) + 'px'; });
+  // Notifications and Help (sidebar items) open as menus next to the sidebar; on phones (drawer closed) under the menu bar.
+  var popClosed = {};
+  ['inbox', 'help-menu'].forEach(function (id) {
+    var menu = document.getElementById(id);
+    menu.addEventListener('toggle', function (e) {
+      if (e.newState === 'closed') popClosed[id] = Date.now();
+      var it = $('.y-sb [data-y-id="' + (id === 'inbox' ? 'inbox' : 'help') + '"]');
+      if (it) it.setAttribute('aria-expanded', String(e.newState === 'open'));
+    });
   });
+  function togglePop(id, itemId) {
+    var menu = document.getElementById(id);
+    // A click on the item that just closed it (light dismiss) shouldn't open it again.
+    if (Date.now() - (popClosed[id] || 0) < 250) return;
+    if (menu.matches(':popover-open')) { menu.hidePopover(); return; }
+    var it = $('.y-sb [data-y-id="' + itemId + '"]'), r = it && it.getBoundingClientRect();
+    if (r && r.width && !matchMedia('(max-width: 720px)').matches) {
+      menu.style.left = Math.round(r.right + 10) + 'px'; menu.style.right = 'auto';
+      menu.style.top = Math.round(Math.max(12, Math.min(r.top, window.innerHeight - 380))) + 'px';
+      menu.style.bottom = 'auto';
+    } else { menu.style.left = ''; menu.style.right = ''; menu.style.top = Math.round(topH() + 8) + 'px'; menu.style.bottom = ''; }
+    menu.showPopover();
+    var first = menu.querySelector('a, button');
+    if (first) first.focus({ preventScroll: true });
+  }
 
 
   // ---------------------------------------------------------------- campaign tabs
@@ -1350,12 +1431,12 @@
     var s = D.set, el = $('[data-camp-header]');
     el.innerHTML = '';
     var sw = h('button', { type: 'button', class: 'crumb-switch', 'data-switch': '', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'switcher',
-      'aria-current': 'page', title: 'Switch campaign', onclick: openSwitcher }, [h('span', { class: 'crumb-name', text: s.name }), h('span', { class: 'visually-hidden', text: ' (switch campaign)' }), svg('chev')]);
+      'aria-current': 'page', title: 'Switch campaign', onclick: function () { openSwitcher(); } }, [h('span', { class: 'crumb-name', text: s.name }), h('span', { class: 'visually-hidden', text: ' (switch campaign)' }), svg('chev')]);
     el.appendChild(h('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' }, [h('ol', {}, [
       h('li', {}, [h('a', { href: '/', text: 'All campaigns' })]), h('li', {}, [sw])])]));
     var meta = [campPill(s.status)];
     if (s.start_date || s.end_date) meta.push(h('span', { text: dates(s.start_date, s.end_date) }));
-    if (s.owner_email) meta.push(h('span', { text: 'Owner: ' + person(s.owner_email) }));
+    if (s.owner_email) meta.push(h('span', { class: 'y-person', title: 'Owner: ' + s.owner_email }, [avatar(s.owner_email, 'xs'), h('span', { text: person(s.owner_email) })]));
     el.appendChild(h('div', { class: 'camp-title' }, [
       h('div', { class: 'camp-title-main' }, [h('h1', { id: 'camp-title', tabindex: '-1', text: s.name }), h('div', { class: 'camp-meta' }, meta)]),
       isEditor() ? h('div', { class: 'camp-actions' }, [h('button', { type: 'button', class: 'btn line sm', 'data-edit-campaign': '', onclick: function () { campaignSetForm(D.set); } }, [svg('pen'), 'Edit campaign'])]) : null,
@@ -1369,8 +1450,10 @@
   // The switcher: a searchable list of every campaign (ARIA combobox + listbox). Type to filter, arrows to move,
   // Enter to open, Esc to close. Keeps you on the same tab in the next campaign.
   var switcher = document.getElementById('switcher');
-  function openSwitcher() {
-    var btn = $('[data-switch]');
+  // from: 'search' when opened from the sidebar's Find a campaign (it then opens beside the sidebar).
+  function openSwitcher(from) {
+    var btn = from === 'search' ? ($('.y-sb [data-y-id="search"]') || $('[data-switch]')) : $('[data-switch]');
+    if (switcher.matches(':popover-open')) { switcher.hidePopover(); return; }
     var input = h('input', { class: 'input sw-search', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'sw-list', 'aria-autocomplete': 'list',
       'aria-label': 'Find a campaign', placeholder: 'Find a campaign…', autocomplete: 'off', spellcheck: 'false' });
     var list = h('ul', { id: 'sw-list', role: 'listbox', 'aria-label': 'Campaigns', class: 'sw-list' });
@@ -1417,18 +1500,21 @@
     switcher.appendChild(list);
     switcher.appendChild(h('div', { class: 'sw-foot' }, [h('a', { href: '/', class: 'linkbtn' }, [svg('back'), 'All campaigns']),
       isEditor() ? h('button', { type: 'button', class: 'linkbtn', onclick: function () { switcher.hidePopover(); campaignSetForm(null); } }, [svg('plus'), 'New campaign']) : null]));
-    var r = btn.getBoundingClientRect();
-    switcher.style.left = Math.max(12, Math.min(r.left, window.innerWidth - Math.min(380, window.innerWidth - 24) - 12)) + 'px';
-    switcher.style.top = Math.round(r.bottom + 8) + 'px';
+    var r = btn && btn.getBoundingClientRect();
+    if (!r || !r.width) r = { left: 12, right: 12, top: topH(), bottom: topH() };   // phones: the drawer has closed
+    var beside = from === 'search' && r.width && !matchMedia('(max-width: 720px)').matches;
+    switcher.style.left = (beside ? Math.round(r.right + 10) : Math.max(12, Math.min(r.left, window.innerWidth - Math.min(380, window.innerWidth - 24) - 12))) + 'px';
+    switcher.style.top = Math.round(beside ? r.top : r.bottom + 8) + 'px';
+    switcher._from = btn;
     active = Math.max(0, sets.findIndex(function (x) { return D && x.id === D.set.id; }));
     paint();
     switcher.showPopover();
     input.focus();
   }
   switcher.addEventListener('toggle', function (e) {
-    var btn = $('[data-switch]');
-    if (btn) btn.setAttribute('aria-expanded', String(e.newState === 'open'));
-    if (e.newState === 'closed' && btn && (switcher.contains(document.activeElement) || document.activeElement === document.body)) btn.focus();
+    var btn = switcher._from || $('[data-switch]');
+    if (btn && btn.hasAttribute('aria-expanded')) btn.setAttribute('aria-expanded', String(e.newState === 'open'));
+    if (e.newState === 'closed' && btn && btn.offsetParent && (switcher.contains(document.activeElement) || document.activeElement === document.body)) btn.focus();
   });
 
   // ---------------------------------------------------------------- Campaigns page (home)
@@ -1441,9 +1527,7 @@
     var many = all.length - archived >= 4;
     if (!many && hf.status !== 'archived') hf.status = 'current';
     root.appendChild(h('div', { class: 'home-head' }, [
-      h('div', {}, [h('p', { class: 'eyebrow', text: 'Yondr ad library' }), h('h1', { id: 'home-title', tabindex: '-1', text: 'Campaigns' }),
-        h('p', { class: 'lede', text: 'Each campaign holds its ads, their copy and specs, and supporting files. Open one to preview, download and review its ads.' })]),
-      isEditor() ? h('button', { type: 'button', class: 'btn forest', 'data-new-campaign': '', onclick: function () { campaignSetForm(null); } }, [svg('plus'), 'New campaign']) : null,
+      h('div', {}, [h('p', { class: 'eyebrow', text: 'Yondr ad library' }), h('h1', { id: 'home-title', tabindex: '-1', text: 'Campaigns' })]),
     ]));
     // Editors: the review backlog, front and centre (viewers only see approved ads, so this is what holds them up).
     if (isEditor()) {
@@ -1570,6 +1654,7 @@
     var changed = view !== v;
     view = v;
     document.querySelectorAll('[data-view]').forEach(function (el) { el.hidden = el.dataset.view !== v; });
+    markShell();
     if (v !== 'campaign') { picked.clear(); renderSelbar(); $('[data-ctabs-bar]').classList.remove('stuck'); }
     return changed;
   }
@@ -1712,12 +1797,10 @@
   // ---------------------------------------------------------------- the review queue (/review, editors)
   // Every ad in review across all campaigns, oldest first, with bulk approve. GET /api/review; changes go through the
   // same PATCH /api/ads(/<id>) as everywhere else, so the rules (e.g. a different person must approve) still apply.
-  var rqOnly = load('rq-only', false);
+  var rqOnly = load('rq-only', false), reviewN = 0;
   function setReviewCount(n) {
-    var c = $('[data-review-count]');
-    if (!c) return;
-    c.textContent = String(n);
-    c.hidden = !n;
+    reviewN = n || 0;
+    shellCount('review', reviewN, 'to review');
   }
   function showReview() {
     var changed = showView('review');
@@ -1751,10 +1834,8 @@
     setReviewCount(all.length);
     if (HOME) HOME.stale = true;
     root.innerHTML = '';
-    root.appendChild(h('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' }, [h('ol', {}, [h('li', {}, [h('a', { href: '/', text: 'All campaigns' })]), h('li', {}, [h('span', { 'aria-current': 'page', text: 'Review queue' })])])]));
-    root.appendChild(h('div', { class: 'home-head' }, [h('div', {}, [h('p', { class: 'eyebrow', text: 'Yondr ad library' }),
-      h('h1', { id: 'review-title', tabindex: '-1', text: 'Review queue' }),
-      h('p', { class: 'lede', text: 'Every ad waiting for review, oldest first. Viewers only see approved ads, so each approval puts an ad in their hands.' })]),
+    root.appendChild(h('div', { class: 'home-head' }, [h('div', {}, [h('p', { class: 'eyebrow', text: 'Oldest first' }),
+      h('h1', { id: 'review-title', tabindex: '-1', text: 'Review queue' })]),
       helpLink('review-page', 'The review queue')]));
     var tools = h('div', { class: 'home-tools' });
     if (mineCount) tools.appendChild(h('div', { class: 'seg', role: 'group', 'aria-label': 'Whose reviews' }, [[false, 'Everything (' + all.length + ')'], [true, 'Campaigns I review (' + mineCount + ')']].map(function (o) {
@@ -1858,11 +1939,9 @@
   function applyMe(m) {
     if (!m) return;
     me = m.email; role = m.role || 'viewer'; settings = m.settings || settings;
-    $('[data-email]').textContent = me || '';
-    var rb = $('[data-role]'); rb.textContent = (m.owner ? 'Owner' : ROLE_NAMES[role]); rb.hidden = false;
-    rb.title = { viewer: 'You can view, download and comment', editor: 'You can also create campaigns, edit copy, upload and review', admin: 'You can also manage people' }[role];
-    $('[data-people-link]').hidden = !isAdmin();
-    $('[data-review-link]').hidden = !isEditor();
+    var label = m.owner ? 'Owner' : ROLE_NAMES[role];
+    if (shell && shell.roleLabel !== label) { shell.destroy(); shell = null; shellItems = {}; }   // the role changed: redraw what it shows
+    mountShell(label);
     if (meReady) return;
     meReady = true;
     startTour(m);
@@ -1881,7 +1960,7 @@
   }
 
   // ---------------------------------------------------------------- notifications (the bell)
-  var inboxTimer = null;
+  var inboxTimer = null, inboxN = 0;
   function startInbox() {
     if (inboxTimer) return;
     loadInbox();
@@ -1891,10 +1970,8 @@
   }
   function loadInbox() {
     return api('notifications').then(function (r) {
-      var badge = $('[data-bell-count]'), bell = $('[data-bell]');
-      badge.textContent = r.unread > 9 ? '9+' : String(r.unread);
-      badge.hidden = !r.unread;
-      bell.setAttribute('aria-label', 'Notifications' + (r.unread ? ', ' + r.unread + ' unread' : ''));
+      inboxN = r.unread || 0;
+      shellCount('inbox', inboxN, 'unread');
       paintInbox(r);
     }).catch(function () {});
   }
@@ -2054,8 +2131,7 @@
       ['editor', 'Editor', 'Everything viewers can do, plus create, edit and archive campaigns, edit taglines, headlines, descriptions and the CTA (the ads re-render), upload ads and files, set status and run dates, and approve.'],
       ['admin', 'Admin', 'Everything editors can do, plus give people roles, set how reviews work, delete any ad, file or placement, and restore deleted ones.'],
     ];
-    p.appendChild(h('div', { class: 'camp-head' }, [h('h1', { id: 'people-title', tabindex: '-1', text: 'People & permissions' }), helpLink('people', 'People & permissions'),
-      h('p', { text: 'Anyone with an @overyondr.com email can sign in and starts as a viewer. Give people editor or admin access here.' })]));
+    p.appendChild(h('div', { class: 'home-head' }, [h('div', {}, [h('p', { class: 'eyebrow', text: 'Everyone starts as a viewer' }), h('h1', { id: 'people-title', tabindex: '-1', text: 'People & permissions' })]), helpLink('people', 'People & permissions')]));
     p.appendChild(h('div', { class: 'roles' }, ROLE_HELP.map(function (x) { return h('div', { class: 'panel role-card' }, [h('span', { class: 'pill role-' + x[0], text: x[1] }), h('p', { text: x[2] })]); })));
     p.appendChild(h('form', { class: 'panel people-add', onsubmit: function (e) {
       e.preventDefault(); errEl.textContent = '';
@@ -2067,10 +2143,10 @@
       var sel = h('select', { class: 'input', 'aria-label': 'Role for ' + u.email, disabled: u.owner || u.email === me, onchange: function (e) { setRole(u.email, e.target.value); } },
         r.roles.map(function (k) { return h('option', { value: k, selected: k === u.role, text: ROLE_NAMES[k] }); }));
       return h('tr', {}, [
-        h('td', {}, [h('b', { text: person(u.email) }), h('br'), h('span', { class: 'muted-ink', text: u.email })]),
+        h('td', {}, [h('span', { class: 'person-cell' }, [avatar(u.email, 'md'), h('span', {}, [h('span', { class: 'person-name', text: person(u.email) }), h('br'), h('span', { class: 'muted-ink', text: u.email })])])]),
         h('td', {}, [u.owner ? h('span', { class: 'pill role-admin', text: 'Owner' }) : sel, u.email === me && !u.owner ? h('span', { class: 'muted-ink', text: ' (you)' }) : null]),
         h('td', { text: u.last_seen_at ? ago(u.last_seen_at) : 'Not yet' }),
-        h('td', { text: u.owner ? 'Set in configuration' : u.added_by ? person(u.added_by) : 'Signed in' }),
+        h('td', {}, [u.owner ? 'Set in configuration' : u.added_by ? personEl(u.added_by) : 'Signed in']),
       ]);
     });
     p.appendChild(h('div', { class: 'panel', style: 'margin-top:20px;overflow-x:auto', tabindex: '0', role: 'region', 'aria-label': 'People and roles' }, [h('table', { class: 'spec people' }, [
@@ -2089,11 +2165,11 @@
     if (r.help && r.help.length) p.appendChild(h('div', { class: 'panel', style: 'margin-top:20px' }, [h('h3', { text: 'Help center feedback' }),
       h('p', { class: 'hint', style: 'margin:0 0 10px', text: 'What people said under “Was this helpful?” and “Still stuck?”. Use it to fix confusing articles or features.' }),
       h('ul', { class: 'fb-list' }, r.help.map(function (f) {
-        return h('li', {}, [h('div', { class: 'by' }, [h('b', { text: person(f.email) }), '· ' + ago(f.created_at), h('span', { class: 'pill' + (f.helpful === 0 ? ' down' : f.helpful === 1 ? ' up' : ''), text: f.helpful === 1 ? 'Helpful' : f.helpful === 0 ? 'Not helpful' : 'Suggestion' }),
+        return h('li', {}, [h('div', { class: 'by' }, [avatar(f.email, 'xs'), h('b', { text: person(f.email) }), '· ' + ago(f.created_at), h('span', { class: 'pill' + (f.helpful === 0 ? ' down' : f.helpful === 1 ? ' up' : ''), text: f.helpful === 1 ? 'Helpful' : f.helpful === 0 ? 'Not helpful' : 'Suggestion' }),
           h('a', { href: '/help#' + f.article, target: '_blank', rel: 'noopener', text: f.article === 'general' ? 'Help center' : f.article })]), f.comment ? h('p', { text: f.comment }) : null]);
       }))]));
     p.appendChild(h('div', { class: 'panel', style: 'margin-top:20px' }, [h('h3', { text: 'Recent changes' }),
-      r.activity.length ? h('ul', { class: 'fb-list' }, r.activity.map(function (a) { return h('li', {}, [h('div', { class: 'by' }, [h('b', { text: say(a) }), '· ' + ago(a.created_at)])]); }))
+      r.activity.length ? h('ul', { class: 'fb-list' }, r.activity.map(function (a) { return h('li', {}, [h('div', { class: 'by' }, [avatar(a.actor, 'xs'), h('b', { text: say(a) }), '· ' + ago(a.created_at)])]); }))
         : h('p', { style: 'margin:0;color:var(--yondr-moss)', text: 'Nothing yet.' })]));
   }
 

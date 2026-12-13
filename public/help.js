@@ -6,12 +6,32 @@
   var role = 'viewer', admins = [];
   var RANK = { viewer: 0, editor: 1, admin: 2 };
   var ROLE_LABEL = { editor: 'For editors and admins', admin: 'For admins' };
-  // The header is sticky: publish its height as --top-h so sticky toolbars sit under it and anchors/focus scroll clear of it.
-  (function () {
-    var top = document.querySelector('header.top');
-    if (!top || !window.ResizeObserver) return;
-    new ResizeObserver(function () { document.documentElement.style.setProperty('--top-h', Math.ceil(top.getBoundingClientRect().height) + 'px'); }).observe(top);
-  })();
+  // The sidebar (UI kit, handbook 13 "UI kit"): the ad library's pages, Search help (Ctrl K), Tour and Sign out. Drawn
+  // once we know who you are (Review for editors, People for admins: the sidebar only hides; the API enforces roles).
+  var shell = null;
+  function fullName(email) { return String(email || '').split('@')[0].split(/[._-]+/).filter(Boolean).map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' '); }
+  function mountShell(me) {
+    if (shell || !window.YondrShell) return;
+    var main = [{ id: 'home', label: 'All campaigns', icon: 'grid', href: '/' }];
+    if (RANK[role] >= 1) main.push({ id: 'review', label: 'Review', icon: 'approve', href: '/review' });
+    if (RANK[role] >= 2) main.push({ id: 'people', label: 'People', icon: 'users', href: '/people' });
+    var mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    shell = window.YondrShell.mount({
+      tool: 'Ad library', home: '/', user: me && me.email,
+      logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' },
+      search: { label: 'Search help', kbd: mac ? '⌘K' : 'Ctrl K', onClick: function () { setTimeout(openPalette, 0); } },
+      groups: [{ items: main }],
+      foot: [{ id: 'help', label: 'Help', icon: 'help', href: '/help' }, { id: 'tour', label: 'Tour', icon: 'sparkle', href: '/?tour=1' },
+        { id: 'signout', label: 'Sign out', icon: 'signout', href: 'https://auth.overyondrdev.com/logout?return=https%3A%2F%2Fads.overyondrdev.com%2F' }],
+      me: me && me.email ? { email: me.email, name: fullName(me.email), role: me.owner ? 'Owner' : ({ viewer: 'Viewer', editor: 'Editor', admin: 'Admin' })[role] } : null,
+      active: 'help',
+    });
+    var bar = document.querySelector('.y-mbar');
+    var setTop = function () { document.documentElement.style.setProperty('--top-h', (bar && bar.offsetHeight ? Math.ceil(bar.getBoundingClientRect().height) : 0) + 'px'); };
+    setTop();
+    if (bar && window.ResizeObserver) new ResizeObserver(setTop).observe(bar);
+    if (window.YondrAvatar && me && me.email) window.YondrAvatar.load().catch(function () {});
+  }
   var ICONS = {
     compass: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -258,12 +278,10 @@
   });
   plist.addEventListener('click', function (e) { var li = e.target.closest('[data-i]'); if (li) pick(+li.dataset.i); });
   pal.addEventListener('click', function (e) { if (e.target === pal) pal.close(); });
-  document.querySelector('[data-palette-open]').addEventListener('click', openPalette);
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
     else if (e.key === '/' && !/input|textarea/i.test(e.target.tagName) && !pal.open) { e.preventDefault(); openPalette(); }
   });
-  if (/Mac|iPhone|iPad/.test(navigator.platform)) document.querySelector('[data-kbd]').textContent = '⌘K';
 
   // ------------------------------------------------------------------ boot
   window.addEventListener('hashchange', function () { render(); });
@@ -273,6 +291,7 @@
     fetch('/api/help/contacts', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
   ]).then(function (res) {
     if (res[0] && res[0].role) role = res[0].role;
+    mountShell(res[0]);
     if (res[1] && res[1].admins) admins = res[1].admins;
     render(true);   // fill in role and contacts without animating
   });
