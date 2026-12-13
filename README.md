@@ -54,8 +54,9 @@ only served through the Worker.
 
 **UI kit** (overyondr-website-v1 handbook 13 "UI kit"; owner's decision, 12 Dec 2026). The app and the help center use
 the warm "A" look and the light collapsible sidebar: `public/yondr-ui.css`, `public/yondr-shell.js` and
-`public/yondr-avatar.js` are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares them byte for byte;
-bundled through `src/static.ts`). The sidebar (`mountShell()` in `public/app.js`, `mountShell()` in `public/help.js`)
+`public/yondr-avatar.js`, with the portal icon map `public/yondr-icons.js` and `.css`, are unchanged copies of
+overyondr-website-v1 `scripts/shared/` (CI compares them byte for byte; bundled through `src/static.ts`). The sidebar
+header shows the Ad Library tile (`toolIcon`; handbook 13 "Portal icons"). The sidebar (`mountShell()` in `public/app.js`, `mountShell()` in `public/help.js`)
 holds All campaigns, Review (editors, with the count), People (admins), Notifications (count), the active campaigns,
 **Find a campaign** (the switcher), **New campaign** (editors), Help (the help menu: help center, tour, roles) and Sign
 out; `[` folds it to a 64 px rail (remembered per person), and on phones it is a drawer behind the menu button. Every

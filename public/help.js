@@ -17,7 +17,7 @@
     if (RANK[role] >= 2) main.push({ id: 'people', label: 'People', icon: 'users', href: '/people' });
     var mac = /Mac|iPhone|iPad/.test(navigator.platform);
     shell = window.YondrShell.mount({
-      tool: 'Ad library', home: '/', user: me && me.email,
+      tool: 'Ad library', toolIcon: 'ads', home: '/', user: me && me.email,
       logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' },
       search: { label: 'Search help', kbd: mac ? '⌘K' : 'Ctrl K', onClick: function () { setTimeout(openPalette, 0); } },
       groups: [{ items: main }],

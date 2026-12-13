@@ -7,6 +7,8 @@ import appJs from '../public/app.js';
 import yondrUiCss from '../public/yondr-ui.css';
 import yondrShellJs from '../public/yondr-shell.js';
 import yondrAvatarJs from '../public/yondr-avatar.js';
+import yondrIconsJs from '../public/yondr-icons.js';
+import yondrIconsCss from '../public/yondr-icons.css';
 import logoGreen from '../public/brand/yondr-dark-green.svg';
 import logoWhite from '../public/brand/yondr-off-white.svg';
 import fraunces400 from '../public/brand/fonts/fraunces-latin-400-normal.woff2';
@@ -42,6 +44,8 @@ export const STATIC: Record<string, File> = {
   '/yondr-ui.css': { body: yondrUiCss, type: 'text/css; charset=utf-8', cache: page },
   '/yondr-shell.js': { body: yondrShellJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/yondr-avatar.js': { body: yondrAvatarJs, type: 'text/javascript; charset=utf-8', cache: page },
+  '/yondr-icons.js': { body: yondrIconsJs, type: 'text/javascript; charset=utf-8', cache: page },
+  '/yondr-icons.css': { body: yondrIconsCss, type: 'text/css; charset=utf-8', cache: page },
   '/app.js': { body: appJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/render.js': { body: renderJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/editor.js': { body: editorJs, type: 'text/javascript; charset=utf-8', cache: page },
