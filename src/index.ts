@@ -21,6 +21,7 @@ import { getSettings, isAuthor, settingsApi } from './settings';
 import { isStaging, stagingRoute, withRibbon } from './staging';
 import { requestReview, reviewOutcome, reviewQueue, sendReminders } from './review';
 import { quietly, retry } from './resilience.js';
+import { HUB_PREFIX, hubFetch } from './hub.js';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './ops-roles';
 
 interface Env {
@@ -834,6 +835,8 @@ async function opsHealth(request: Request, env: Env): Promise<Response> {
 async function handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === OPS_HEALTH) return opsHealth(request, env);
+  // The Yondr home's hub API lives on the binding-only entrypoint `Hub` (below; src/hub.js), never on the public host.
+  if (url.pathname.startsWith(HUB_PREFIX)) return err(404, 'Not found.');
   const email = await signedInEmail(request, env);
   // The staging twin's tools (test sign-in, reset, sample data, Outbox). A plain 404 in production: see src/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
@@ -870,6 +873,19 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   if (url.pathname.startsWith('/fonts/')) return (await serveFont(request, env, { signedIn: !!email })) || serveStatic('/fonts/');
   return serveStatic(url.pathname);
 }
+
+// The Yondr home (overyondrdev.com) reads GET /api/hub/summary and /api/hub/search here, as the person, over a service
+// binding with { entrypoint: "Hub" }. A named entrypoint is reachable only through such a binding, never from the
+// internet (the default export answers 404 on /api/hub/*). Same sign-in and roles as the app; viewers see approved ads only.
+export const Hub = {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const identify = async (r: Request) => {
+      const email = await signedInEmail(r, env);
+      return email ? whoIs(env, email) : null;
+    };
+    return hubFetch(request, env, identify, visibleAds);
+  },
+};
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
