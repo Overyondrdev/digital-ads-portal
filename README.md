@@ -202,6 +202,21 @@ on a network error or a 5xx. Changes are never retried; they run once and the pe
 saved change (the activity log, last seen, the bell, Slack, email, review requests and outcomes) never fails it: a
 failure is logged and the change stands (`test/resilience.test.mjs`).
 
+## The Yondr home (hub API)
+
+The Yondr home on overyondrdev.com shows what needs each person across the portals (overyondr-website-v1 handbook 02
+"Hub API", PLATFORM.md "Hub API"). The ad library answers two read-only calls for it (`src/hub.js`):
+
+- `GET /api/hub/summary`: `{ portal, role, unread, counts, needs_you, recent }`. Editors and admins: the campaigns
+  with ads waiting for their review (a campaign's reviewer, else every editor, as in `reviewersFor`), one item per
+  campaign. Everyone: the unread notification count, and campaigns with ads approved in the last 21 days.
+- `GET /api/hub/search?q=`: up to 8 campaigns and ads (name, title, headline) the person may see.
+
+Both use `visibleAds` (viewers hear only about approved ads) and are served **only** by the named entrypoint `Hub`
+(exported from `src/index.ts`), which the Dev Portal Worker reaches over a service binding with `entrypoint: "Hub"`,
+forwarding the person's own `yondr_session` and nothing else. The public host answers 404 on `/api/hub/*`. Nothing is
+written or marked read.
+
 ## Review flow (src/review.ts)
 
 | What | Who | How |
