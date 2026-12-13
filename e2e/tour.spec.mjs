@@ -5,9 +5,12 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { P, pageAs } from './helpers.mjs';
+import { loadFixture, resetStaging } from '../scripts/seed-staging.mjs';
+import { KEY, P, pageAs } from './helpers.mjs';
 
 test.describe.configure({ mode: 'serial' });
+// Fresh test people (the layout spec replays the tour, which counts as seen) and the sample campaigns.
+test.beforeAll(async () => { await resetStaging(KEY); await loadFixture(KEY); });
 const SHOTS = process.env.TOUR_SHOTS;
 async function shot(page, name, el) {
   if (!SHOTS) return;
