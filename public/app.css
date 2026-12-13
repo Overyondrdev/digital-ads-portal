@@ -384,29 +384,8 @@ dialog.sheet.is-busy .sheet-head .iconbtn { opacity: .4; pointer-events: none; }
 .helplink:hover { border-color: var(--yondr-forest); color: var(--yondr-forest); background: var(--yondr-mist); }
 .camp-head .helplink { margin-right: auto; }
 
-/* ---------------------------------------------------------------- tour */
-.tour { position: fixed; inset: 0; z-index: 1000; }
-.tour-hole { position: fixed; border-radius: 14px; box-shadow: 0 0 0 9999px rgb(20 30 10 / .62); pointer-events: none;
-             transition: left .35s var(--ease), top .35s var(--ease), width .35s var(--ease), height .35s var(--ease); outline: 2px solid var(--yondr-lichen); outline-offset: 2px; }
-.tour-card { position: fixed; z-index: 1; width: 360px; max-width: calc(100vw - 24px); padding: 20px 20px 16px; border-radius: 18px; background: var(--yondr-forest); color: var(--yondr-offwhite);
-             box-shadow: 0 30px 70px -20px rgb(0 0 0 / .6); transition: left .35s var(--ease), top .35s var(--ease); outline: none; }
-.tour-card.center { left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); width: min(440px, calc(100vw - 24px)) !important; padding: 28px; }
-.tour-step { margin: 0 0 6px; font: 400 11px/1 var(--yondr-font-text); letter-spacing: .14em; text-transform: uppercase; color: var(--yondr-lichen); }
-.tour-card h2 { margin: 0 0 8px; font: var(--weight-h2) 22px/1.15 var(--font-h2); color: var(--yondr-offwhite); }
-.tour-card.center h2 { font-size: 28px; }
-.tour-text { margin: 0; font-size: 15px; line-height: 1.5; color: var(--yondr-sage); }
-.tour-dots { display: flex; gap: 5px; margin: 16px 0 0; }
-.tour-dots i { width: 6px; height: 6px; border-radius: 9px; background: rgb(255 255 255 / .25); transition: width .3s var(--ease); }
-.tour-dots i.on { width: 18px; background: var(--yondr-lichen); }
-.tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
-.tour-actions span { flex: 1; }
-.tour-actions button { font: 400 14px/1 var(--yondr-font-text); border-radius: 999px; padding: 10px 16px; cursor: pointer; border: 1.5px solid transparent; }
-.tour-skip { background: none; color: var(--yondr-sage); padding-left: 0 !important; }
-.tour-skip:empty { display: none; }
-.tour-back { background: none; color: var(--yondr-offwhite); border-color: rgb(255 255 255 / .3) !important; }
-.tour-next { background: var(--yondr-lichen); color: var(--yondr-forest); }
-.tour-active .card .pick { opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; } }
+/* ---------------------------------------------------------------- tour (the kit's yondr-tour.css draws it) */
+:root.yt-open .card .pick { opacity: 1; } /* the Edit/select controls show while the tour points at an ad */
 
 /* ---------------------------------------------------------------- round 2: toolbar, matrix, kits, review, bell */
 .tb-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; }

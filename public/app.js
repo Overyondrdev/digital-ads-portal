@@ -1944,7 +1944,7 @@
     mountShell(label);
     if (meReady) return;
     meReady = true;
-    startTour(m);
+    startTour();
     startInbox();
     if (isEditor()) (window.requestIdleCallback || setTimeout)(function () { needEditor().catch(function () {}); });
   }
@@ -1996,19 +1996,38 @@
   }
 
   // ---------------------------------------------------------------- tour + help
-  var tourStarted = false;
-  function saveTour(r) { return api('me/tour', { method: 'POST', body: { role: r } }).catch(function () {}); }
-  function startTour(meInfo) {
-    if (tourStarted || !window.YondrTour) return;
-    tourStarted = true;
+  // The tour (UI kit yondr-tour.js, handbook 13 "Tours"): once on a person's first visit, tracked by login
+  // (/api/tour); Help > Take the tour, Tour in the help center (/?tour=1) replay it. Steps move between pages first
+  // (tourNav) and the tour comes back where it started. A new feature: a step with since: TOUR_VERSION + 1, then bump
+  // TOUR_VERSION (people who saw the tour get a mini tour of the new steps, once); major: false keeps it out of the full
+  // tour (its text then lives in help-content.js).
+  var TOUR_VERSION = 1, tour = null, tourFrom = null;
+  function tourStep(where) { return function () { return tourNav(where); }; }
+  var TOUR_STEPS = [
+    { id: 'campaigns', before: tourStep('home'), target: '.ccard', title: 'Start with a campaign', body: 'Each card shows a campaign’s status, dates and approved ads. Open one to see it all.', since: 1 },
+    { id: 'ads', before: tourStep('campaign:ads'), target: '[data-toolbar]', title: 'Find and download ads', body: 'Filter by size or status, open an ad, or tick several to download a zip.', since: 1 },
+    { id: 'review', target: '.y-sb [data-y-id="review"]', roles: ['editor', 'admin'], title: 'Review waiting ads', body: 'Review lists every ad waiting for approval, oldest first.', since: 1 },
+    { id: 'edit', before: tourStep('campaign:ads'), target: '.card .btn.forest', roles: ['editor', 'admin'], title: 'Edit the copy', body: 'Click Edit to change an ad’s text with a live preview.', since: 1 },
+    { id: 'people', target: '.y-sb [data-y-id="people"]', roles: ['admin'], title: 'Give people access', body: 'On People, make someone a viewer, editor or admin.', since: 1 },
+    { id: 'help', target: '.y-sb [data-y-id="help"], .y-mbar-menu', roles: ['viewer'], title: 'Need anything else?', body: 'Help has answers to everything, and this tour.', since: 1 },
+  ];
+  function tourRoles() { return role === 'admin' ? ['admin', 'editor'] : [role]; }
+  function startTour() {
+    if (tour || !window.YondrTour) return;
+    tour = window.YondrTour.create({
+      id: 'ads', version: TOUR_VERSION, steps: TOUR_STEPS, user: me, roles: tourRoles(), api: '/api/tour', headers: { 'x-yondr-ads': '1' },
+      onOpen: function () { tourFrom = location.pathname + location.search; },
+      onClose: function () { if (tourFrom && location.pathname + location.search !== tourFrom) navigate(tourFrom); tourFrom = null; },
+    });
     var q = new URLSearchParams(location.search);
     if (q.has('tour')) { // /?tour=1 (from the help center) replays the tour
       q.delete('tour'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
-      setTimeout(function () { window.YondrTour.start(role, saveTour, tourNav); }, 500);
+      setTimeout(replayTour, 500);
       return;
     }
-    if (!location.hash || location.hash === '#') window.YondrTour.maybe(meInfo, saveTour, tourNav);
+    if (!location.hash || location.hash === '#') tour.auto();
   }
+  function replayTour() { if (!tour) return; if (shell) shell.closeDrawer(); tour.start(); }
   // The tour moves between pages: 'home', 'campaign' (its overview) or 'campaign:ads'. Resolves false if there's
   // no campaign to show (the tour skips those steps).
   function tourNav(where) {
@@ -2024,7 +2043,7 @@
     if (menu.hidePopover) menu.hidePopover();
     if (detailDlg.open) detailDlg.close();
     window.scrollTo({ top: 0 });
-    setTimeout(function () { window.YondrTour.start(role, saveTour, tourNav); }, 150);
+    setTimeout(replayTour, 150);
   });
   // A small "?" that opens the matching help article in a new tab (so nothing in progress is lost).
   function helpLink(id, what) { return h('a', { class: 'helplink', href: '/help#' + id, target: '_blank', rel: 'noopener', title: 'Help: ' + what, 'aria-label': 'Help: ' + what, text: '?' }); }

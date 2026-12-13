@@ -20,7 +20,8 @@ import oflFraunces from '../public/brand/fonts/OFL-Fraunces.txt';
 import oflInter from '../public/brand/fonts/OFL-InterTight.txt';
 import renderJs from '../public/render.js';
 import editorJs from '../public/editor.js';
-import tourJs from '../public/tour.js';
+import yondrTourJs from '../public/yondr-tour.js';
+import yondrTourCss from '../public/yondr-tour.css';
 import helpHtml from '../public/help.html';
 import helpCss from '../public/help.css';
 import helpJs from '../public/help.js';
@@ -46,10 +47,12 @@ export const STATIC: Record<string, File> = {
   '/yondr-avatar.js': { body: yondrAvatarJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/yondr-icons.js': { body: yondrIconsJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/yondr-icons.css': { body: yondrIconsCss, type: 'text/css; charset=utf-8', cache: page },
+  // The tour (handbook 13 "Tours"), unchanged copies too.
+  '/yondr-tour.js': { body: yondrTourJs, type: 'text/javascript; charset=utf-8', cache: page },
+  '/yondr-tour.css': { body: yondrTourCss, type: 'text/css; charset=utf-8', cache: page },
   '/app.js': { body: appJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/render.js': { body: renderJs, type: 'text/javascript; charset=utf-8', cache: page },
   '/editor.js': { body: editorJs, type: 'text/javascript; charset=utf-8', cache: page },
-  '/tour.js': { body: tourJs, type: 'text/javascript; charset=utf-8', cache: page },
   // Help center: /help (articles in help-content.js).
   '/help': { body: helpHtml, type: 'text/html; charset=utf-8', cache: page },
   '/help.css': { body: helpCss, type: 'text/css; charset=utf-8', cache: page },

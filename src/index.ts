@@ -23,6 +23,7 @@ import { requestReview, reviewOutcome, reviewQueue, sendReminders } from './revi
 import { quietly, retry } from './resilience.js';
 import { HUB_PREFIX, hubFetch } from './hub.js';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './ops-roles';
+import { tourGet, tourSave } from './tour';
 
 interface Env {
   AD_ASSETS: R2Bucket;
@@ -737,6 +738,11 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
   // Viewers: read, download, comment. Editors: everything that changes ads, copy or campaigns. Admins: people.
   const editor = (fn: () => Promise<Response>) => (can(who, 'editor') ? fn() : err(403, 'You need editor access for this. Ask an admin.'));
 
+  // The tour (src/tour.ts): which version this person has seen. me/tour is the old tour's call, kept for open pages.
+  if (seg[0] === 'tour' && seg.length === 1 && (m === 'GET' || m === 'POST')) {
+    const r = m === 'GET' ? await tourGet(env.DB, email, new URL(request.url)) : await tourSave(env.DB, email, await request.json().catch(() => null) as never);
+    return json(r.body, r.status);
+  }
   if (seg[0] === 'me' && seg[1] === 'tour' && m === 'POST') return setTourRole(request, env, who);
   if (seg[0] === 'me') { await seen(env, email); return json({ email, role: who.role, owner: who.owner, tourRole: await tourRole(env, email), settings: await getSettings(env) }); }
   if (seg[0] === 'help' && seg[1] === 'contacts' && m === 'GET') return helpContacts(env);
