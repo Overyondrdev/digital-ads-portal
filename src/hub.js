@@ -14,8 +14,10 @@
 // Plain JS (with hub.d.ts) so the unit tests can run it in Node with a SQLite stand-in for D1.
 
 export const HUB_PREFIX = '/api/hub/';
+/** The URL without trailing slashes (a loop, not a regex: no slow backtracking on odd input). */
+const noSlash = (u) => { let s = String(u); while (s.endsWith('/')) s = s.slice(0, -1); return s; };
 const MAX = 10;
-const base = (env) => String(env.APP_URL || 'https://ads.overyondrdev.com').replace(/\/+$/, '');
+const base = (env) => noSlash(env.APP_URL || 'https://ads.overyondrdev.com');
 const isEditor = (who) => who.role === 'editor' || who.role === 'admin';
 /** The ads condition for this person: src/index.ts passes its own visibleAds (the one rule); this copy is for tests. */
 export const sameAsVisibleAds = (who, a = 'a') => `${a}.removed_at IS NULL` + (isEditor(who) ? '' : ` AND ${a}.status = 'approved'`);
