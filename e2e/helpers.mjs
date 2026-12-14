@@ -33,10 +33,14 @@ export async function signInAs(context, email) {
   expect(res.status(), `test sign-in as ${email}`).toBe(200);
 }
 
-/** A new page signed in as this person (the staging reset marks their tour as seen). */
-export async function pageAs(browser, email, { viewport = { width: 1280, height: 900 }, ...opts } = {}) {
+/**
+ * A new page signed in as this person. The staging reset empties tour_progress, so test people start fresh: the
+ * first-visit tour stays away unless `tour: true` (e2e/tour.spec.mjs).
+ */
+export async function pageAs(browser, email, { viewport = { width: 1280, height: 900 }, tour = false, ...opts } = {}) {
   // Contexts made by hand don't get the config's `use` options, so pass them here.
   const context = await browser.newContext({ baseURL: BASE, viewport, acceptDownloads: true, ...proxy, ...opts });
+  if (!tour) await context.addInitScript(() => { try { localStorage.setItem('yondr-tour.off', '1'); } catch { /* ignore */ } });
   await signInAs(context, email);
   const page = await context.newPage();
   page.on('dialog', (d) => d.accept()); // confirm() before deleting

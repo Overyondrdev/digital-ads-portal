@@ -89,7 +89,7 @@ for (const width of WIDTHS) {
       }
       // The tour's first steps (its card is fixed over the page).
       await page.goto('/?tour=1');
-      const tour = page.locator('.tour').first();
+      const tour = page.locator('.yt-card').first();
       if (await tour.waitFor({ timeout: 5000 }).then(() => true, () => false)) {
         for (let i = 0; i < 3; i++) {
           await check(page, at(`tour step ${i + 1}`), problems);

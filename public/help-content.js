@@ -33,7 +33,7 @@ window.YONDR_HELP = {
 <tr><td><span class="badge admin">Admin</span></td><td>Everything editors can do, plus give people roles on the People page, set how reviews work, delete any ad, file or placement, and restore deleted ones.</td></tr></tbody></table>
 <p>Need more access? Ask an admin (listed at the bottom of every help page).</p>` },
     { id: 'tour', section: 'start', roles: 'all', title: 'Taking the tour again', keys: 'tutorial walkthrough onboarding intro guide',
-      body: `<p>The tour runs on your first visit, and again (shorter) when your role changes, to show what’s new for you.</p>
+      body: `<p>The tour runs once, on your first visit. When we add something new, a short tour of just the new part shows once.</p>
 <p>Replay it any time: <b>Help → Take the tour</b> in the sidebar, or <a href="/?tour=1">start it now</a>.</p>` },
 
     // ------------------------------------------------------------------ Campaigns
@@ -187,7 +187,7 @@ window.YONDR_HELP = {
     // ------------------------------------------------------------------ Admin
     { id: 'people', section: 'admin', roles: 'admin', title: 'Giving people roles', keys: 'people permissions access add user promote editor admin viewer remove name search directory',
       body: `<ol><li>Choose <b>People</b> in the sidebar.</li><li>Under <b>Give someone access</b>, start typing their name (or @overyondr.com email), pick them from the list, pick a role and choose <b>Save</b>. Or change anyone’s role from the list.</li></ol>
-<p>They don’t need to have visited first. Next time they sign in, a short tour shows them what they can now do. Setting someone back to viewer removes their extra access.</p>` },
+<p>They don’t need to have visited first. The tour (<b>Help → Take the tour</b>) shows each person the steps for their role. Setting someone back to viewer removes their extra access.</p>` },
     { id: 'review-setting', section: 'admin', roles: 'admin', title: 'How reviews work (settings: approvers, email, reminders)', keys: 'setting separate reviewer four eyes approve own self approval process email reminder days digest',
       body: `<p>On the People page, <b>How reviews work</b> has these settings (each change is logged under Recent changes):</p>
 <ul><li><b>A different person must approve each ad</b>. Off (the default), any editor can approve any ad. On, nobody can approve an ad they uploaded or last edited, and uploads can’t start as Approved: another editor approves them.</li>

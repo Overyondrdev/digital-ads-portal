@@ -7,7 +7,7 @@ declare module '*.woff2' { const data: ArrayBuffer; export default data; }
 declare module '*/app.js' { const text: string; export default text; }
 declare module '*/render.js' { const text: string; export default text; }
 declare module '*/editor.js' { const text: string; export default text; }
-declare module '*/tour.js' { const text: string; export default text; }
+declare module '*/yondr-tour.js' { const text: string; export default text; }
 declare module '*/help.js' { const text: string; export default text; }
 declare module '*/help-content.js' { const text: string; export default text; }
 declare module '*/yondr-shell.js' { const text: string; export default text; }
