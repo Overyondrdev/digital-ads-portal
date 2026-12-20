@@ -15,8 +15,10 @@
 //   - POST /__staging/fixture (CI key): loads sample campaigns, ads and files (scripts/seed-staging.mjs builds them
 //     from seed/), so the tests and people trying changes have real ads to work with.
 //   - Nothing leaves staging: Slack messages and emails are kept in the Outbox (/__staging/outbox) instead of being sent.
-//   - POST /__staging/reminders (CI key): runs the daily review reminder now (staging has no crons); {days} overrides
-//     "waiting longer than" so freshly loaded sample ads count.
+//   - POST /__staging/reminders (CI key): runs the review reminders now, at any hour (staging has no crons); {days}
+//     pretends that many more working days have passed, so freshly loaded sample ads count; {at} sets "now".
+//   - POST /__staging/email-run (CI key): runs the scheduled email run (mentions due, summaries, reminders) as if it
+//     were {at} (an ISO time; default now), so tests can wait 10 minutes or pick a working hour without waiting.
 //   - A "STAGING · test data" ribbon on every page.
 
 import { owners } from './roles';
@@ -241,11 +243,16 @@ export async function withRibbon(res: Response): Promise<Response> {
   return new Response(out, { status: res.status, headers });
 }
 
+/** A valid ISO time within a year of now, or undefined. */
+const atTime = (v: unknown) => {
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(t) && Math.abs(t - Date.now()) < 366 * 86_400_000 ? new Date(t).toISOString() : undefined;
+};
 const testCookie = (value: string, maxAge: number) => `${TEST_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 
 /** Every /__staging/ path. `signedIn` is who is signed in (test or real person), or null. Returns 404 in production. */
 export async function stagingRoute(request: Request, env: StagingEnv, url: URL, signedIn: string | null,
-  hooks: { reminders?: (days?: number) => Promise<unknown> } = {}): Promise<Response> {
+  hooks: { reminders?: (b: { days?: number; at?: string }) => Promise<unknown>; emailRun?: (b: { at?: string }) => Promise<unknown> } = {}): Promise<Response> {
   if (!isStaging(env)) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
   await stagingTables(env);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -280,7 +287,12 @@ export async function stagingRoute(request: Request, env: StagingEnv, url: URL, 
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
     const b: any = await request.json().catch(() => ({}));
     const days = Number.isInteger(b.days) && b.days >= 0 && b.days <= 30 ? b.days : undefined;
-    return json({ ok: true, ...((await hooks.reminders?.(days)) as object) });
+    return json({ ok: true, ...((await hooks.reminders?.({ days, at: atTime(b.at) })) as object) });
+  }
+  if (path === '/__staging/email-run' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b: any = await request.json().catch(() => ({}));
+    return json({ ok: true, ...((await hooks.emailRun?.({ at: atTime(b.at) })) as object) });
   }
 
   // ---- Everything else needs a sign-in (real or test), like the rest of the ad library.

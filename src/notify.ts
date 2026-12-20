@@ -1,5 +1,6 @@
-// Notifications: an in-app inbox for everyone (the bell), email about reviews (src/email.ts: Resend, once the
-// RESEND_API_KEY secret is set) and optional Slack messages.
+// Notifications: an in-app inbox for everyone (the bell), email only when the platform's email rule allows it
+// (src/email.ts + src/email-rules.js: asks right away, mentions after 10 minutes, everything else bell + the optional
+// roundups each person chooses; Resend, once the RESEND_API_KEY secret is set) and optional Slack messages.
 // Slack: set the secret SLACK_WEBHOOK_URL (an incoming-webhook URL for the channel) with
 //   npx wrangler -c wrangler.toml secret put SLACK_WEBHOOK_URL
 // Without it, notifications are in-app only.
@@ -44,7 +45,7 @@ async function deliver(env: NotifyEnv, to: string[], n: Note, ctx?: ExecutionCon
   const PORTAL = appUrl(env);
   const link = n.setId ? `${PORTAL}/c/${n.setId}/ads${n.adId ? '#ad=' + n.adId : ''}` : n.adId ? `${PORTAL}/#ad=${n.adId}` : PORTAL;
   if (mail) {
-    const send = sendEmail(env as NotifyEnv & StagingEnv, mail.to.filter((e) => e && e !== n.actor), mail).catch((e) => { console.error('email', e); return 0; });
+    const send = sendEmail(env as NotifyEnv & StagingEnv, mail.to, { ...mail, actor: mail.actor ?? n.actor }).catch((e) => { console.error('email', e); return [] as string[]; });
     if (ctx) ctx.waitUntil(send); else await send;
   }
   if (n.slack === false) return;

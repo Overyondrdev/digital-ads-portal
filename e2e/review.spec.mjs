@@ -1,7 +1,7 @@
 // The review flow, through the real UI: a campaign reviewer (set on the campaign form) gets the review request by
-// bell and email (staging keeps every email in the Outbox), the daily reminder, the "N ads waiting for review" banner
+// bell and email (staging keeps every email in the Outbox), reminders (at most two per ask), the "N ads waiting for review" banner
 // on the Campaigns page and the review queue page (oldest first, needs changes, bulk approve), and the uploader hears
-// the outcome by email.
+// "changes requested" by email (approved is bell only).
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { CAMPAIGN, KEY, P, api, campaign, outbox, pageAs, W } from './helpers.mjs';
@@ -27,7 +27,8 @@ test('an admin sets the campaign’s reviewer; an upload asks only them, in the 
   // The bell before the upload (earlier journeys left review requests in it).
   const bell = async (page) => (await (await page.context().request.get('/api/notifications')).json()).items.filter((n) => n.kind === 'review_needed').length;
   const erin = await pageAs(browser, P.editor2);
-  const before = { admin: await bell(admin), erin: await bell(erin), mails: emailsTo(await outbox(admin), P.editor2, 'review_needed').length,
+  const erinMails = emailsTo(await outbox(admin), P.editor2, 'review_needed');
+  const before = { admin: await bell(admin), erin: await bell(erin), mails: erinMails.length,
     adminMails: emailsTo(await outbox(admin), P.admin, 'review_needed').length };
 
   const eddie = await pageAs(browser, P.editor);
@@ -42,10 +43,12 @@ test('an admin sets the campaign’s reviewer; an upload asks only them, in the 
   uploadedId = (await campaign(eddie)).ads.find((a) => (a.meta.originalName || '') === 'e2e-review-300x250.jpg').id;
   await eddie.context().close();
 
+  // Asks always go right away (the hourly limit never holds back an ask).
   await expect.poll(async () => emailsTo(await outbox(admin), P.editor2, 'review_needed').length).toBe(before.mails + 1);
   const mail = emailsTo(await outbox(admin), P.editor2, 'review_needed')[0]; // newest first
   expect(mail.text).toMatch(/From: Yondr Ad Library \(staging\) <ads@overyondrdev\.com>/);
   expect(mail.text).toMatch(/Subject: An ad needs your review/);
+  expect(mail.text).toMatch(/You’re getting this because/);
   expect(mail.link).toBe(`https://staging-ads.overyondrdev.com/review?campaign=${CAMPAIGN}`);
   expect(emailsTo(await outbox(admin), P.admin, 'review_needed').length).toBe(before.adminMails); // earlier journeys emailed every editor
   // The bell: Erin has the new request, Ada (admin, not the reviewer) doesn't.
@@ -55,18 +58,23 @@ test('an admin sets the campaign’s reviewer; an upload asks only them, in the 
   await admin.context().close();
 });
 
-test('the daily reminder emails each reviewer once, about their campaigns', async ({ browser }) => {
+test('reminders: each reviewer once per ask, at most twice (2 and 5 working days)', async ({ browser }) => {
   const anon = await api();
-  // Staging has no crons; this runs the same job. days: 0 so the freshly loaded sample ads count as waiting.
-  const r = await anon.post('/__staging/reminders', { headers: { 'x-staging-key': KEY }, data: { days: 0 } });
+  // Staging has no crons; this runs the same job at any hour. days: 2 pretends the sample ads have waited 2 working days.
+  const r = await anon.post('/__staging/reminders', { headers: { 'x-staging-key': KEY }, data: { days: 2 } });
   expect(r.status()).toBe(200);
   expect((await r.json()).reminded).toBeGreaterThan(0);
+  // The same ask is never reminded twice: the second comes only after 5 working days.
+  const again = await anon.post('/__staging/reminders', { headers: { 'x-staging-key': KEY }, data: { days: 2 } });
+  expect((await again.json()).reminded).toBe(0);
   await anon.dispose();
   const erin = await pageAs(browser, P.editor2);
   const mails = emailsTo(await outbox(erin), P.editor2, 'review_reminder');
   expect(mails.length).toBe(1);
-  expect(mails[0].text).toMatch(/Subject: \d+ ads are waiting for your review/);
+  expect(mails[0].text).toMatch(/Subject: Reminder: review/);
   expect(mails[0].text).toContain('Back to School 2027 (staging)');
+  expect(mails[0].text).toMatch(/You’re getting this because/);
+  expect(mails[0].text).toMatch(/List-Unsubscribe: <https:\/\/staging-ads\.overyondrdev\.com\/me>/);
   await erin.context().close();
 });
 
@@ -98,7 +106,7 @@ test('the Campaigns page shows the backlog; the review queue lists it oldest fir
   expect((await (await erin.context().request.get('/api/review')).json()).ads).toEqual([]);
   await erin.context().close();
 
-  // The uploader hears both outcomes by email; viewers now receive the approved ads.
+  // The uploader hears “needs changes” by email (approvals stay in the bell); viewers now receive the approved ads.
   const eddie = await pageAs(browser, P.editor);
   await expect.poll(async () => emailsTo(await outbox(eddie), P.editor, 'changes_requested').some((m) => /Subject: Changes requested: e2e.review/.test(m.text))).toBe(true);
   expect((await campaign(eddie)).ads.find((a) => a.id === uploadedId).status).toBe('needs_changes');
@@ -109,17 +117,11 @@ test('the Campaigns page shows the backlog; the review queue lists it oldest fir
   await viewer.context().close();
 });
 
-test('admins see whether email is set up and change the reminder', async ({ browser }) => {
+test('admins see whether email is set up; the reminder is no longer a setting', async ({ browser }) => {
   const admin = await pageAs(browser, P.admin);
   await admin.goto('/people');
-  await expect(admin.locator('[data-email-status]')).toHaveText(/Staging: emails are kept in the Outbox/);
-  const days = admin.getByLabel(/Remind reviewers about ads waiting longer than/);
-  await expect(days).toHaveValue('3');
-  await days.fill('5');
-  await days.press('Tab');
-  await expect(admin.getByText(/Remind reviewers about ads waiting longer than: 5 days/)).toBeVisible();
-  await days.fill('3');
-  await days.press('Tab');
-  await expect(admin.getByText(/Remind reviewers about ads waiting longer than: 3 days/)).toBeVisible();
+  await expect(admin.locator('[data-settings] [data-email-status]')).toHaveText(/Staging: emails are kept in the Outbox/);
+  await expect(admin.getByLabel('Send email from the ad library')).toBeChecked();
+  await expect(admin.getByLabel(/Remind reviewers about ads waiting longer than/)).toHaveCount(0);
   await admin.context().close();
 });

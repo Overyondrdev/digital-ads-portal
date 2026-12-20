@@ -47,6 +47,13 @@ nothing else. A missing or wrong token, or no secret set, is a 401 JSON whoever 
 (always 401). Rotating: a new `openssl rand -hex 32`, set on both Workers (`npx wrangler -c wrangler.toml secret put
 OPS_HEALTH_TOKEN`); until both match, Ops shows the check failing.
 
+**Second exception: `/email/unsubscribe?t=…`** (one-click unsubscribe from an email, RFC 8058; see "Email"). No
+session, because mail apps post it without cookies: the token is the authority. It is an HMAC-SHA256 signature over
+`<person>|<kind>`, keyed from the `RESEND_API_KEY` secret (staging: from its test-sign-in key), checked in constant time,
+and it can only do one thing: set **mention emails** or **roundups of other updates** to Off for that one person. It reads and
+returns nothing else. `GET` only redirects to Email settings (behind the sign-in); a bad or old token is a 400 page.
+Asks have no such token. Rotating the Resend key makes old links stop working (they then just open Email settings).
+
 **`src/yondr-session.js` is a copy**: the source of truth is `overyondr-website-v1/auth/src/session.js`, and every
 overyondrdev.com site must use an identical copy. If the sign-in changes there, copy the file here unchanged (the
 website's README lists every copy). `workers_dev` and `preview_urls` are off, and the R2 bucket is private: files are
@@ -223,9 +230,10 @@ written or marked read.
 | What | Who | How |
 | --- | --- | --- |
 | Ads uploaded or re-rendered: **review requested** | The campaign's **reviewer** (`ad_sets.reviewer_email`, migration `0007`); none set, or the reviewer made the ads: every editor and admin (as before) | Bell + email (`review_needed`), Slack if set |
-| **Needs changes** (status or thumbs-down) | Bell: every editor and admin, as before; the ad's **authors** (uploader and whoever last re-rendered or replaced it) get their own note | Bell; email to the authors (`changes_requested`) |
-| **Approved** (single, bulk or queue; only when the status changes) | The ad's authors | Bell + email (`approved`); never Slack |
-| **Daily reminder**: ads waiting longer than `reminder_days` | Each campaign's reviewer, else every editor; one message per person per day | Bell + email (`review_reminder`); cron `35 13 * * 1-5` (weekdays 13:35 UTC), the Worker's only cron |
+| **Needs changes** (status or thumbs-down) | Bell: every editor and admin, as before; the ad's **authors** (uploader and whoever last re-rendered or replaced it) get their own note | Bell; email to the authors (`changes_requested`, an ask) |
+| **Approved** (single, bulk or queue; only when the status changes) | The ad's authors | **Bell only** (and their roundup, if they chose one); never Slack |
+| **Reminders**: at most two per ask, after **2 and 5 working days** | The campaign's reviewer, else every editor, never the ad's own authors; one message per person per run, listing their ads | Bell + email (`review_reminder`); working days 8:00–18:00 New York |
+| **Overdue** (after the second reminder) | The ad's authors, once | Bell (`review_overdue`); the review queue marks the ad **Overdue** |
 
 - **Reviewer per campaign** (optional): campaign form → *Reviewer (optional)*, a `data-people` field (the shared
   directory picker). The API only accepts an editor or admin (400 otherwise). Shown on the campaign's Overview.
@@ -235,9 +243,10 @@ written or marked read.
   still applies), *Campaigns I review* and a campaign filter (`/review?campaign=<id>`). The Campaigns page shows editors
   a banner “**N ads waiting for review**” (from `GET /api/sets`: `in_review`, `oldest_review`, `reviewer_email`) and
   the header a **Review** link.
-- **Settings** (People → How reviews work, `src/settings.ts`; defaults keep everything as it was unless email is set
-  up): `separate_reviewer` (off), `email_notifications` (on, but nothing is sent without the key), `reminder_days`
-  (3; 0 = off). Worker vars `EMAIL_NOTIFICATIONS` / `REMINDER_DAYS` change the defaults.
+- **Settings** (People → How reviews work, `src/settings.ts`): `separate_reviewer` (off) and `email_notifications`
+  (on, but nothing is sent without the key; the master switch for all email). Worker var `EMAIL_NOTIFICATIONS` changes
+  the default. **`reminder_days` was retired on 20 Dec 2026**: the platform's email rule fixes reminders at two per
+  ask (2 and 5 working days), which a "remind every day after N days" number can't respect. A stored row is ignored.
 
 ## Email (src/email.ts)
 
@@ -256,8 +265,58 @@ bodies). It needs one Worker secret, **`RESEND_API_KEY`**: without it nothing is
 
 Never on staging: there every email is kept in the **Outbox** (`/__staging/outbox`), with or without a key.
 
+### The email rule (src/email-rules.js, src/mail-jobs.ts)
+
+The platform's rule for every portal (website repo handbook 06 "Emails to people", owner's decision 20 Dec 2026):
+**an email has to need the person**; everything else goes to the bell.
+
+| Email | Trigger | To | Kind | When |
+| --- | --- | --- | --- | --- |
+| `review_needed` | ads uploaded or re-rendered | the campaign's reviewer, else every editor (not the uploader) | **Asked to act** | right away, every time (or twice a day) |
+| `changes_requested` | needs changes / thumbs-down | the ad's authors (not the reviewer) | **Asked to act** | right away (or twice a day) |
+| `review_reminder` | an ad still in review | reviewer(s), never its authors | **Asked to act** (reminder) | after 2, then 5 working days; never a third |
+| `asks_digest` | asks held for a "twice a day" person | that person | **Asked to act** | 9:00 and 14:00 Eastern, working days |
+| `mention` | `@dana.lee` in a comment, for people who can see the ad | the person mentioned | **Mentioned** | right away (after 10 minutes; 3+ = one email; ≤ 10 a day), or hourly / daily / weekly roundup, or off |
+| `summary` | unread "everything else" bell notes since the last roundup | people who chose a roundup | **Everything else** | off by default; daily or weekly roundup; never empty |
+| — | approved, comments, suggestions, role changes, overdue | — | **Everything else** | bell (and the roundup, if chosen) |
+
+**Each person chooses** (handbook 06 "Email settings: each person chooses"; owner, 20 Dec 2026), on their profile
+page **`/me`** (the avatar in the sidebar, *Email settings*, Notifications, and every email's footer; older
+`/?settings=email` links open it too):
+
+| Kind | Choices (default first) |
+| --- | --- |
+| Asked to act | Email right away · Email twice a day (9:00 and 14:00 Eastern, working days). Never off |
+| Mentioned | Email right away · Hourly roundup · Daily roundup · Weekly roundup · Off (bell only) |
+| Everything else | Off (bell only) · Daily roundup · Weekly roundup |
+
+Roundups: at the person's hour (8:00–18:00 Eastern, default 9:00), weekly on their day (default Monday), daily ones
+only on working days unless they turn that off. One email listing everything since the last one, never empty; a
+person on a roundup gets no separate emails for that kind. D1 `email_prefs` columns from migration `0010`
+(`asks_mode`, `mentions_mode`, `other_mode`, `roundup_hour`, `roundup_day`, `workdays_only`, last-roundup times);
+rows saved before them map over (`mentions = 0` → Off; `summary_hour = H` → Everything else: daily at H).
+
+- **Limits**: never an email about your own action; at most **one email per item per person per hour** for mentions
+  and other optional mail (`email_log.item`, e.g. `ad:<id>`; a later one in that hour stays in the bell and the
+  summary). **Asks are never held back** by that limit (handbook PR #148): every review request and "changes
+  requested" goes right away; the same ask is never emailed twice (`review_reminders`, per ad, reviewer and version); at most 10 mention
+  emails per person per day (the rest stay in the bell and the summary); reminders and summaries only on working days
+  8:00–18:00 New York (weekdays; public holidays are not skipped).
+- **Every email**: a subject naming the item and what is needed, one button, a plain-text part, "You're getting this
+  because …", a footer link to **Email settings** (`/me`), `List-Unsubscribe` (asks: the settings page;
+  mentions and roundups: the signed one-click link (sets that kind to Off) plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click`), From
+  `ads@overyondrdev.com`, Reply-To the person who acted.
+- **Email settings API**: `GET/PUT /api/me/email` (`asks`, `mentions`, `other`, `roundup_hour`, `roundup_day`,
+  `workdays_only`; the answer also lists each choice with its one-line help). Changes are logged in `activity`.
+- **The cron** (`*/5 * * * *`, still the Worker's only one; `runMailJobs`): mentions (right away / hourly), held asks
+  at their slot, roundups due; on working days 8:00–18:00 New York, review reminders. Mentions and held asks wait in
+  `email_queue`.
+- **Staging**: no crons. `POST /__staging/email-run` `{at}` (CI key) runs the same job as if it were `at`;
+  `POST /__staging/reminders` `{days, at}` runs the reminders at any hour, pretending `days` more working days passed.
+
 **Notifications** (`src/notify.ts`). The bell shows: suggestions and comments (to editors and the ad's uploader),
-review requests, outcomes and reminders (table above) and role changes (to the person). It refreshes every minute
+@mentions (to the person mentioned, instead of the comment note), review requests, outcomes, reminders and overdue
+notes (table above) and role changes (to the person). It refreshes every minute
 while the tab is visible. **Slack** (optional): create an incoming webhook for a channel, then
 `npx wrangler -c wrangler.toml secret put SLACK_WEBHOOK_URL`; the same messages (not approvals or reminders) are posted
 there with a link to the ad.
@@ -285,7 +344,7 @@ There is no click-through URL in the portal: the ads team sets it in each ad pla
   status, run dates, `meta` incl. overrides), `set_files` (a campaign's supporting files), `campaigns` + `campaign_ads` = **placements**.
 - `reviews`, `comments`, `downloads`; `users` (role, last visit, tour) and `activity` (roles, copy edits, re-renders,
   uploads, deletes and restores, setting changes); `notifications` (one row per recipient); `copy_versions`; `help_feedback`;
-  `settings` (process settings, `0006`); `ad_sets.reviewer_email` and `email_log` (`0007`). `ads`, `set_files` and `campaigns` have `removed_at` / `removed_by` (`0006`):
+  `settings` (process settings, `0006`); `ad_sets.reviewer_email` and `email_log` (`0007`); `email_prefs`, `email_queue`, `review_reminders` and `email_log.item` (`0009`, the email rule). `ads`, `set_files` and `campaigns` have `removed_at` / `removed_by` (`0006`):
   set = deleted (hidden, restorable), never erased.
 
 ## Develop
@@ -307,7 +366,7 @@ npm test                                               # unit tests: the real Wo
 local R2, and calls it as different people (`X-Dev-Email`). `rules.test.mjs`: approved-only for viewers (lists, counts,
 files, comments, CSV, downloads), the separate-reviewer setting, delete = archive and restore, signed-out answers and
 no staging tools in production. `review.test.mjs`: CSRF (header and Origin), the campaign reviewer, who hears what,
-the review queue, the settings, and email + the daily reminder on the staging twin (Outbox). `staging.test.mjs`: the test sign-in only on staging, CI keys, reset and sample data,
+the review queue, the settings, and review email on the staging twin (Outbox). `email.test.mjs`: the email rule (own action, one per item per hour, asks locked on, mention delay/bundle/daily cap, reminders capped at two in working hours, summary off by default and never empty, List-Unsubscribe headers, the one-click signature check). `staging.test.mjs`: the test sign-in only on staging, CI keys, reset and sample data,
 the ribbon, the Outbox, production refusing test sessions, and the config guard rails.
 
 ## Staging
@@ -323,7 +382,7 @@ the ribbon, the Outbox, production refusing test sessions, and the config guard 
   live widget (rewritten in `withRibbon`), so feedback tried on staging never lands in live feedback; pages are sent with
   `Cache-Control: … no-transform`, so Cloudflare doesn't add the zone's Web Analytics beacon (console noise);
 - **no Slack, no email**: messages and emails are kept in the **Outbox** (`/__staging/outbox`);
-- **no crons**: `POST /__staging/reminders` (CI key; optional `{days}`) runs the daily review reminder now;
+- **no crons**: `POST /__staging/reminders` (CI key; optional `{days, at}`) runs the review reminders now, and `POST /__staging/email-run` (`{at}`) the whole email run (README "The email rule");
 - a **test sign-in** for the test people (below) and the **Staging tools** page (`/__staging/`);
 - **reset**: `POST /__staging/reset` empties staging and recreates the test people; **sample data**:
   `POST /__staging/fixture` (both need a CI key).

@@ -1,5 +1,5 @@
 // CSRF protection and the review flow, through the real Worker (see helpers.mjs): the header + Origin rule, a reviewer
-// per campaign, who is told (bell and email), the cross-campaign review queue, the daily reminder and the settings.
+// per campaign, who is told (bell and email), the cross-campaign review queue, reminders and the settings.
 // Email is checked on the staging twin, where every email lands in the Outbox (nothing can be sent from a test).
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -141,20 +141,20 @@ describe('the review queue (GET /api/review)', () => {
   });
 });
 
-describe('settings: email and the reminder', () => {
-  test('defaults: email on, reminder after 3 days', async () => {
+describe('settings: email (the reminder is no longer a setting)', () => {
+  test('defaults: email on; reminder_days is retired (the platform rule fixes reminders at 2 and 5 working days)', async () => {
     const s = (await p.call(VIEWER, 'GET', '/api/settings')).body;
     assert.equal(s.settings.email_notifications, true);
-    assert.equal(s.settings.reminder_days, 3);
-    assert.equal(s.about.reminder_days.type, 'number');
+    assert.equal('reminder_days' in s.settings, false);
+    assert.equal('reminder_days' in s.about, false);
   });
-  test('admins change them; numbers are checked; editors can’t', async () => {
-    assert.equal((await p.call(ADMIN, 'PUT', '/api/settings', { reminder_days: 5 })).body.settings.reminder_days, 5);
-    assert.equal((await p.call(ADMIN, 'PUT', '/api/settings', { reminder_days: 31 })).status, 400);
-    assert.equal((await p.call(ADMIN, 'PUT', '/api/settings', { reminder_days: '2' })).status, 400);
+  test('admins change them; values are checked; editors can’t; an old reminder_days is ignored', async () => {
     assert.equal((await p.call(ADMIN, 'PUT', '/api/settings', { email_notifications: 'yes' })).status, 400);
-    assert.equal((await p.call(EDITOR, 'PUT', '/api/settings', { reminder_days: 1 })).status, 403);
-    assert.equal((await p.call(ADMIN, 'PUT', '/api/settings', { reminder_days: 3 })).status, 200);
+    assert.equal((await p.call(ADMIN, 'PUT', '/api/settings', { reminder_days: 5 })).status, 400);
+    assert.equal((await p.call(EDITOR, 'PUT', '/api/settings', { email_notifications: false })).status, 403);
+    assert.equal((await p.call(ADMIN, 'PUT', '/api/settings', { email_notifications: true })).status, 200);
+    p.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('reminder_days', '7')");
+    assert.equal((await p.call(VIEWER, 'GET', '/api/settings')).status, 200);
   });
 });
 
@@ -195,37 +195,36 @@ describe('email (staging: kept in the Outbox)', () => {
     assert.equal(m[0].link, 'https://staging-ads.overyondrdev.com/review?campaign=camp');
     assert.equal(to(out, ADMIN).length, 0);
   });
-  test('approved and needs changes: an email to the uploader', async () => {
+  test('needs changes: an email to the uploader (an ask); approved: the bell only', async () => {
     assert.equal((await as(EDITOR2, 'PATCH', '/api/ads/camp-review', { status: 'approved' })).status, 200);
     assert.equal((await as(EDITOR2, 'PATCH', '/api/ads/camp-changes', { status: 'in_review' })).status, 200);
     assert.equal((await as(EDITOR2, 'PATCH', '/api/ads/camp-changes', { status: 'needs_changes' })).status, 200);
     const out = to(await emails(), EDITOR);
-    assert.ok(out.some((m) => /Subject: Approved: Ad camp-review/.test(m.text)));
+    assert.ok(!out.some((m) => /Subject: Approved/.test(m.text)));
+    assert.ok(s.sql.prepare("SELECT COUNT(*) AS n FROM notifications WHERE email = ? AND kind = 'approved'").get(EDITOR).n >= 1);
     assert.ok(out.some((m) => /Subject: Changes requested: Ad camp-changes/.test(m.text)));
   });
   test('an admin can turn email off; the bell still works', async () => {
     assert.equal((await as(ADMIN, 'PUT', '/api/settings', { email_notifications: false })).status, 200);
     const before = (await emails()).length;
     await as(EDITOR2, 'PATCH', '/api/ads/camp-review', { status: 'in_review' });
-    await as(EDITOR2, 'PATCH', '/api/ads/camp-review', { status: 'approved' });
+    await as(EDITOR2, 'PATCH', '/api/ads/camp-review', { status: 'needs_changes' });
     assert.equal((await emails()).length, before);
-    assert.ok(s.sql.prepare("SELECT COUNT(*) AS n FROM notifications WHERE email = ? AND kind = 'approved'").get(EDITOR).n >= 2);
+    assert.ok(s.sql.prepare("SELECT COUNT(*) AS n FROM notifications WHERE email = ? AND kind = 'changes_requested'").get(EDITOR).n >= 1);
     assert.equal((await as(ADMIN, 'PUT', '/api/settings', { email_notifications: true })).status, 200);
   });
-  test('the daily reminder: one per reviewer, ads waiting longer than the setting, once a day', async () => {
+  test('reminders: the reviewer, never the ad’s own author; at most two per ask (test/email.test.mjs has the rest)', async () => {
     s.sql.exec("UPDATE ads SET status = 'in_review', updated_at = '2026-11-25T09:00:00.000Z' WHERE id IN ('camp-review', 'camp-by-erin')");
     assert.equal((await s.call(null, 'POST', '/__staging/reminders', {}, { 'x-staging-key': 'wrong-key-0123456789abcdefghijklmnop' })).status, 403);
     const r = await s.call(null, 'POST', '/__staging/reminders', {}, ci);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body.reminded, 1); // the campaign has a reviewer: only Erin
-    const m = to(await emails(), EDITOR2).filter((x) => /waiting for your review/.test(x.text));
-    assert.equal(m.length, 1);
-    assert.match(m[0].text, /Camp · \d+ waiting, oldest \d+ days/);
-    assert.equal((await s.call(null, 'POST', '/__staging/reminders', {}, ci)).body.reminded, 0); // not twice a day
-  });
-  test('reminder set to 0: none', async () => {
-    assert.equal((await as(ADMIN, 'PUT', '/api/settings', { reminder_days: 0 })).status, 200);
-    s.sql.exec("DELETE FROM notifications WHERE kind = 'review_reminder'");
-    assert.equal((await s.call(null, 'POST', '/__staging/reminders', {}, ci)).body.off, true);
+    assert.ok(r.body.reminded >= 1);
+    const erin = to(await emails(), EDITOR2).filter((x) => /Subject: Reminder/.test(x.text));
+    assert.equal(erin.length, 1);
+    assert.ok(!/camp-by-erin/.test(erin[0].text), 'Erin isn’t reminded about her own ad');
+    await s.call(null, 'POST', '/__staging/reminders', {}, ci);   // the second (and last)
+    await s.call(null, 'POST', '/__staging/reminders', {}, ci);
+    assert.equal((await s.call(null, 'POST', '/__staging/reminders', {}, ci)).body.reminded, 0);
+    assert.ok(to(await emails(), EDITOR2).filter((x) => /Subject: Reminder/.test(x.text)).length <= 2);
   });
 });

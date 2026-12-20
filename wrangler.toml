@@ -31,18 +31,20 @@ ALLOWED_EMAIL_DOMAINS = "overyondr.com"
 # Roles (src/roles.ts): everyone who signs in starts as DEFAULT_ROLE. Owners (always admins) are the OWNER_EMAILS
 # secret, not a var, so personal emails stay out of the repo: npx wrangler -c wrangler.toml secret put OWNER_EMAILS
 DEFAULT_ROLE = "viewer"
-# Email about reviews (src/email.ts): Resend, from this address on the verified overyondrdev.com domain. Nothing is sent
-# until the RESEND_API_KEY secret is set (npx wrangler -c wrangler.toml secret put RESEND_API_KEY); admins can turn
-# email off under People → How reviews work.
+# Email (src/email.ts): Resend, from this address on the verified overyondrdev.com domain. Nothing is sent until the
+# RESEND_API_KEY secret is set (npx wrangler -c wrangler.toml secret put RESEND_API_KEY); admins can turn email off
+# under People → How reviews work; each person has their own Email settings.
 MAIL_FROM = "ads@overyondrdev.com"
 MAIL_FROM_NAME = "Yondr Ad Library"
 
 [observability]
 enabled = true
 
-# The daily review reminder (src/review.ts sendReminders): weekdays 13:35 UTC (8:35 New York, 13:35 London).
+# The email run (src/mail-jobs.ts runMailJobs), every 5 minutes: @mention emails once they have waited 10 minutes;
+# on working days 8:00–18:00 New York, the daily summaries (each person's hour) and the review reminders (at most two
+# per ask). The platform's email rule: handbook 06 "Emails to people". Still the Worker's only cron.
 [triggers]
-crons = ["35 13 * * 1-5"]
+crons = ["*/5 * * * *"]
 
 [[r2_buckets]]
 binding = "AD_ASSETS"

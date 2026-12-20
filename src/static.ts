@@ -73,8 +73,8 @@ export const STATIC: Record<string, File> = {
   '/brand/fonts/OFL-InterTight.txt': { body: oflInter, type: 'text/plain; charset=utf-8', cache: day },
 };
 
-// The app's own pages (one HTML file; app.js routes them): / (Campaigns), /c/<campaign>[/<tab>], /people, /review.
-const APP_PAGE = /^\/(?:index\.html|people|review|c\/[a-z0-9-]{2,160}(?:\/(?:overview|ads|placements|copy|files|edit))?)\/?$/;
+// The app's own pages (one HTML file; app.js routes them): / (Campaigns), /c/<campaign>[/<tab>], /people, /review, /me.
+const APP_PAGE = /^\/(?:index\.html|people|review|me|c\/[a-z0-9-]{2,160}(?:\/(?:overview|ads|placements|copy|files|edit))?)\/?$/;
 
 export function serveStatic(path: string): Response {
   const f = STATIC[APP_PAGE.test(path) ? '/' : path === '/help/' || path === '/help.html' ? '/help' : path];
