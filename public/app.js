@@ -673,12 +673,19 @@
     var body = h('div', { class: 'rq' });
     var dlg = $('[data-form]');
     dlg.classList.add('wide');
+    // One decision at a time: a second click (or key) while the first is still saving would decide the same ad twice
+    // and skip the next one, so the buttons wait until it's saved.
+    var busy = false;
     var act = function (status) {
+      if (busy) return;
       var c = queue[i], note = body.querySelector('.rq-note');
       if (status === 'approved' && !mayApprove(c)) return toast('You uploaded or last edited this ad, so another editor needs to approve it.');
+      busy = true;
+      body.querySelectorAll('.rq-actions button').forEach(function (b) { b.disabled = true; });
       var reqs = [api('ads/' + c.id, { method: 'PATCH', body: { status: status } }), api('ads/' + c.id + '/review', { method: 'POST', body: { value: status === 'approved' ? 1 : -1 } })];
       if (status === 'needs_changes' && note && note.value.trim()) reqs.push(api('ads/' + c.id + '/comments', { method: 'POST', body: { type: 'design', body: note.value.trim() } }));
-      Promise.all(reqs).then(function () { c.status = status; if (status === 'approved') approved++; else changes++; i++; paint(); }).catch(function (e) { toast(e.message); });
+      Promise.all(reqs).then(function () { busy = false; c.status = status; if (status === 'approved') approved++; else changes++; i++; paint(); })
+        .catch(function (e) { busy = false; toast(e.message); paint(); });
     };
     function paint() {
       body.innerHTML = '';
@@ -694,8 +701,8 @@
       body.appendChild(h('label', { class: 'rq-field' }, [h('input', { class: 'input rq-note', placeholder: 'What should change? (optional)', 'aria-label': 'Note for needs changes', 'aria-describedby': 'rq-note-hint' }),
         h('span', { class: 'hint', id: 'rq-note-hint', text: 'Sent as a comment with “Needs changes”.' })]));
       body.appendChild(h('div', { class: 'rq-actions' }, [
-        h('button', { type: 'button', class: 'btn line', disabled: i === 0, onclick: function () { i--; paint(); } }, [svg('back'), 'Back']),
-        h('button', { type: 'button', class: 'btn line', onclick: function () { i++; paint(); } }, ['Skip', svg('arrow')]),
+        h('button', { type: 'button', class: 'btn line', disabled: i === 0, onclick: function () { if (!busy) { i--; paint(); } } }, [svg('back'), 'Back']),
+        h('button', { type: 'button', class: 'btn line', onclick: function () { if (!busy) { i++; paint(); } } }, ['Skip', svg('arrow')]),
         h('span', { style: 'flex:1' }),
         h('button', { type: 'button', class: 'btn line', html: ICON.pen + ' Needs changes <kbd>N</kbd>', onclick: function () { act('needs_changes'); } }),
         h('button', { type: 'button', class: 'btn forest', html: ICON.check + ' Approve <kbd>A</kbd>', disabled: !mayApprove(c), title: mayApprove(c) ? '' : 'Another editor needs to approve your own uploads and edits', onclick: function () { act('approved'); } }),
@@ -706,6 +713,7 @@
       if (!dlg.open || /input|textarea/i.test(e.target.tagName) || i >= queue.length) return;
       if (e.key === 'a' || e.key === 'A') { e.preventDefault(); act('approved'); }
       else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); act('needs_changes'); }
+      else if (busy) return;
       else if (e.key === 'ArrowRight') { i++; paint(); } else if (e.key === 'ArrowLeft' && i > 0) { i--; paint(); }
     };
     document.addEventListener('keydown', key);
