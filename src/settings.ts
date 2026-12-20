@@ -28,7 +28,7 @@ export const SETTINGS: Record<keyof Settings, Def> = {
   },
   email_notifications: {
     label: 'Send email from the ad library', type: 'boolean', default: true,
-    help: 'Only what needs the person: review requests (to the campaign’s reviewer, or every editor if it has none), “changes requested” to whoever uploaded or last edited the ad, at most two reminders per ad (after 2 and 5 working days), and @mentions and daily summaries for people who keep them on in their own Email settings. Everything else, like “approved”, stays in the bell. Off: no email at all.',
+    help: 'Only what needs the person: review requests (to the campaign’s reviewer, or every editor if it has none), “changes requested” to whoever uploaded or last edited the ad, at most two reminders per ad (after 2 and 5 working days), and mentions and roundups as each person chooses in their own Email settings (their profile). Everything else, like “approved”, stays in the bell. Off: no email at all.',
   },
 };
 

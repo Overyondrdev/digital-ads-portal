@@ -7,7 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { ADMIN, EDITOR, EDITOR2, OWNER, VIEWER, arrange, startPortal, testKeys } from './helpers.mjs';
-import { isWorkingTime, nyMidnight, parseMentions, planMentions, reminderDue, summaryDue, workingDaysSince } from '../src/email-rules.js';
+import { hourlyDue, isWorkingTime, mapPrefs, nextAskSlot, nyMidnight, parseMentions, planMentions, reminderDue, roundupDue, workingDaysSince } from '../src/email-rules.js';
 
 // ------------------------------------------------------------------ pure rules
 describe('rules: New York working time', () => {
@@ -61,13 +61,44 @@ describe('rules: reminders, mentions, summaries', () => {
     assert.deepEqual(capped.toSummary.map((r) => r.id), [2]);
     assert.deepEqual(planMentions([row(1, -3), row(2, -2), row(3, -1)], 10, now).toSummary.map((r) => r.id), [1, 2, 3]);
   });
-  test('the daily summary: off by default, at the person’s hour on working days, once a day', () => {
-    const mon9 = new Date('2026-12-21T14:10:00Z'); // 9:10 New York
-    assert.equal(summaryDue({ summary_hour: null, last_summary_at: null }, mon9), false);
-    assert.equal(summaryDue({ summary_hour: 9, last_summary_at: null }, mon9), true);
-    assert.equal(summaryDue({ summary_hour: 10, last_summary_at: null }, mon9), false);
-    assert.equal(summaryDue({ summary_hour: 9, last_summary_at: '2026-12-21T14:00:00Z' }, mon9), false);
-    assert.equal(summaryDue({ summary_hour: 9, last_summary_at: null }, new Date('2026-12-19T14:10:00Z')), false); // Saturday
+  test('each person’s choices: defaults, and older settings map over without loss', () => {
+    assert.deepEqual(Object.fromEntries(Object.entries(mapPrefs(null)).filter(([k]) => !k.startsWith('last'))),
+      { asks: 'now', mentions: 'now', other: 'off', roundup_hour: 9, roundup_day: 1, workdays_only: true });
+    const old = mapPrefs({ mentions: 0, summary_hour: 15, last_summary_at: '2026-12-18T20:00:00Z' });
+    assert.equal(old.mentions, 'off');
+    assert.equal(old.other, 'daily');
+    assert.equal(old.roundup_hour, 15);
+    assert.equal(old.last_other_roundup_at, '2026-12-18T20:00:00Z');
+    assert.equal(mapPrefs({ mentions: 1, summary_hour: null }).other, 'off');
+    assert.equal(mapPrefs({ mentions: 0, mentions_mode: 'hourly' }).mentions, 'hourly');   // a choice wins over the old column
+  });
+  test('roundups: daily at the hour (working days unless turned off), weekly on the day; once a day', () => {
+    const mon9 = new Date('2026-12-21T14:10:00Z'), sat9 = new Date('2026-12-19T14:10:00Z'), tue9 = new Date('2026-12-22T14:10:00Z');
+    const p = { roundup_hour: 9, roundup_day: 1, workdays_only: true };
+    assert.equal(roundupDue('off', p, null, mon9), false);
+    assert.equal(roundupDue('daily', p, null, mon9), true);
+    assert.equal(roundupDue('daily', { ...p, roundup_hour: 10 }, null, mon9), false);
+    assert.equal(roundupDue('daily', p, '2026-12-21T14:00:00Z', mon9), false);
+    assert.equal(roundupDue('daily', p, null, sat9), false);
+    assert.equal(roundupDue('daily', { ...p, workdays_only: false }, null, sat9), true);
+    assert.equal(roundupDue('weekly', p, null, mon9), true);
+    assert.equal(roundupDue('weekly', p, null, tue9), false);
+    assert.equal(roundupDue('weekly', { ...p, roundup_day: 6 }, null, sat9), true);
+    assert.equal(roundupDue('daily', { ...p, roundup_hour: 18 }, null, new Date('2026-12-21T23:05:00Z')), true);   // 18:00 Eastern
+  });
+  test('asks twice a day: the next 9:00 or 14:00 Eastern on a working day', () => {
+    assert.equal(nextAskSlot(new Date('2026-12-21T12:00:00Z')), '2026-12-21T14:00:00.000Z');   // Mon 7:00 → 9:00
+    assert.equal(nextAskSlot(new Date('2026-12-21T15:00:00Z')), '2026-12-21T19:00:00.000Z');   // Mon 10:00 → 14:00
+    assert.equal(nextAskSlot(new Date('2026-12-21T19:30:00Z')), '2026-12-22T14:00:00.000Z');   // Mon 14:30 → Tue 9:00
+    assert.equal(nextAskSlot(new Date('2026-12-18T20:00:00Z')), '2026-12-21T14:00:00.000Z');   // Fri 15:00 → Mon 9:00
+    assert.equal(nextAskSlot(new Date('2026-07-06T12:00:00Z')), '2026-07-06T13:00:00.000Z');   // summer time
+  });
+  test('hourly mention roundup: 10 minutes after the first, never twice in an hour', () => {
+    const now = new Date('2026-12-21T15:00:00Z');
+    assert.equal(hourlyDue('2026-12-21T15:05:00Z', null, now), false);
+    assert.equal(hourlyDue('2026-12-21T14:59:00Z', null, now), true);
+    assert.equal(hourlyDue('2026-12-21T14:59:00Z', '2026-12-21T14:30:00Z', now), false);
+    assert.equal(hourlyDue('2026-12-21T14:59:00Z', '2026-12-21T13:59:00Z', now), true);
   });
 });
 
@@ -107,36 +138,47 @@ describe('the email rule in the ad library (staging Outbox)', () => {
   const run = (at) => s.call(null, 'POST', '/__staging/email-run', at ? { at: at.toISOString() } : {}, ci);
   const bell = (email, kind) => s.sql.prepare('SELECT * FROM notifications WHERE email = ? AND kind = ?').all(email, kind);
 
-  test('Email settings: defaults (mentions on, summary off, asks locked on); asks can’t be switched off', async () => {
+  test('Email settings: defaults (asks right away, mentions right away, everything else off); asks can’t be off', async () => {
     const r = await as(VIEWER, 'GET', '/api/me/email');
     assert.equal(r.status, 200);
-    assert.equal(r.body.mentions, true);
-    assert.equal(r.body.summary_hour, null);
-    assert.deepEqual([r.body.asks.on, r.body.asks.locked], [true, true]);
-    assert.match(r.body.asks.reason, /can’t be switched off/);
-    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { asks: false })).status, 400);
-    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { summary_hour: 7 })).status, 400);
-    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { summary_hour: 20 })).status, 400);
-    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { mentions: 'no' })).status, 400);
+    assert.deepEqual([r.body.asks, r.body.mentions, r.body.other, r.body.roundup_hour, r.body.roundup_day, r.body.workdays_only], ['now', 'now', 'off', 9, 1, true]);
+    assert.match(r.body.locked.asks, /can’t be switched off/);
+    assert.deepEqual(r.body.choices.mentions.map((c) => c.value), ['now', 'hourly', 'daily', 'weekly', 'off']);
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { asks: 'off' })).status, 400);
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { mentions: 'sometimes' })).status, 400);
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { other: 'hourly' })).status, 400);
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { roundup_hour: 7 })).status, 400);
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { roundup_hour: 19 })).status, 400);
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { roundup_day: 7 })).status, 400);
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { workdays_only: 'yes' })).status, 400);
     // CSRF like every change.
-    assert.equal((await s.call(null, 'PUT', '/api/me/email', { mentions: false }, { cookie: cookies[VIEWER], origin: 'https://evil.example' })).status, 403);
+    assert.equal((await s.call(null, 'PUT', '/api/me/email', { mentions: 'off' }, { cookie: cookies[VIEWER], origin: 'https://evil.example' })).status, 403);
+    // /me is the profile page.
+    assert.match((await as(VIEWER, 'GET', '/me')).body, /data-view="me"/);
+  });
+
+  test('settings saved before the choices existed map over (mentions off, daily summary at 15:00)', async () => {
+    s.sql.prepare('INSERT OR REPLACE INTO email_prefs (email, mentions, summary_hour) VALUES (?, 0, 15)').run(VIEWER);
+    const r = (await as(VIEWER, 'GET', '/api/me/email')).body;
+    assert.deepEqual([r.mentions, r.other, r.roundup_hour], ['off', 'daily', 15]);
+    s.sql.prepare('DELETE FROM email_prefs WHERE email = ?').run(VIEWER);
   });
 
   test('asks: right away, even with mentions and summary off; never to the person who acted', async () => {
     clearOutbox();
-    assert.equal((await as(EDITOR2, 'PUT', '/api/me/email', { mentions: false })).status, 200);
+    assert.equal((await as(EDITOR2, 'PUT', '/api/me/email', { mentions: 'off' })).status, 200);
     assert.equal((await as(EDITOR, 'POST', '/api/sets/camp/rerendered', { kind: 'upload', count: 2 })).status, 200); // no reviewer: every editor
     const out = await emails();
     assert.equal(to(out, EDITOR2, 'review_needed').length, 1);
     assert.equal(to(out, EDITOR, 'review_needed').length, 0, 'not about your own upload');
     const m = to(out, EDITOR2, 'review_needed')[0];
     assert.match(m.text, /You’re getting this because you’re an editor and Camp has no other reviewer/);
-    assert.match(m.text, /Email settings: https:\/\/staging-ads\.overyondrdev\.com\/\?settings=email/);
+    assert.match(m.text, /Email settings: https:\/\/staging-ads\.overyondrdev\.com\/me/);
     assert.match(m.text, /Reply-To: eddie\.editor@overyondr\.com/);
     // Asks: List-Unsubscribe opens the settings, no one-click.
-    assert.match(m.text, /List-Unsubscribe: <https:\/\/staging-ads\.overyondrdev\.com\/\?settings=email>/);
+    assert.match(m.text, /List-Unsubscribe: <https:\/\/staging-ads\.overyondrdev\.com\/me>/);
     assert.doesNotMatch(m.text, /List-Unsubscribe-Post/);
-    await as(EDITOR2, 'PUT', '/api/me/email', { mentions: true });
+    await as(EDITOR2, 'PUT', '/api/me/email', { mentions: 'now' });
   });
 
   test('asks are never held back by the hourly limit: a second upload to the same campaign is emailed too', async () => {
@@ -233,10 +275,10 @@ describe('the email rule in the ad library (staging Outbox)', () => {
 
   test('mentions off: the bell only, no email queued', async () => {
     s.sql.exec('DELETE FROM email_queue');
-    await as(ADMIN, 'PUT', '/api/me/email', { mentions: false });
+    await as(ADMIN, 'PUT', '/api/me/email', { mentions: 'off' });
     await as(EDITOR, 'POST', '/api/ads/camp-review/comments', { body: '@ada.admin quiet please' });
     assert.equal(s.sql.prepare('SELECT COUNT(*) AS n FROM email_queue').get().n, 0);
-    await as(ADMIN, 'PUT', '/api/me/email', { mentions: true });
+    await as(ADMIN, 'PUT', '/api/me/email', { mentions: 'now' });
   });
 
   test('one-click unsubscribe: a good signature turns that kind off; a bad one changes nothing; GET opens settings', async () => {
@@ -251,44 +293,110 @@ describe('the email rule in the ad library (staging Outbox)', () => {
     const other = Buffer.from(`${ADMIN}|mention`).toString('base64url');
     assert.equal((await s.call(null, 'POST', `/email/unsubscribe?t=${other}.${sig}`, null, { 'x-yondr-ads': null, origin: null })).status, 400);
     assert.equal((await s.call(null, 'POST', `/email/unsubscribe?t=${p1}.${sig.slice(0, -2)}xx`, null, { 'x-yondr-ads': null, origin: null })).status, 400);
-    assert.equal((await as(ADMIN, 'GET', '/api/me/email')).body.mentions, true);
+    assert.equal((await as(ADMIN, 'GET', '/api/me/email')).body.mentions, 'now');
     const get = await s.call(null, 'GET', path);
     assert.equal(get.status, 302);
-    assert.equal(get.headers.get('location'), '/?settings=email');
-    assert.equal((await as(VIEWER, 'GET', '/api/me/email')).body.mentions, true, 'GET changes nothing');
+    assert.equal(get.headers.get('location'), '/me');
+    assert.equal((await as(VIEWER, 'GET', '/api/me/email')).body.mentions, 'now', 'GET changes nothing');
     const post = await s.call(null, 'POST', path, null, { 'x-yondr-ads': null, origin: null, 'content-type': 'application/x-www-form-urlencoded' });
     assert.equal(post.status, 200);
     assert.match(post.body, /won’t get mention emails/);
-    assert.equal((await as(VIEWER, 'GET', '/api/me/email')).body.mentions, false);
-    await as(VIEWER, 'PUT', '/api/me/email', { mentions: true });
+    assert.equal((await as(VIEWER, 'GET', '/api/me/email')).body.mentions, 'off');
+    await as(VIEWER, 'PUT', '/api/me/email', { mentions: 'now' });
   });
 
-  test('daily summary: off by default; at the chosen hour on a working day; never empty; once a day', async () => {
+  test('everything else: off by default; a daily roundup at the chosen hour on a working day; never empty; once a day', async () => {
     clearOutbox();
     const mon = nextMonday();
     const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(mon));
-    // Nobody has chosen one yet: nothing.
-    assert.equal((await run(mon)).body.summaries.sent, 0);
+    assert.equal((await run(mon)).body.roundups.other, 0);   // nobody chose one
     s.sql.exec('DELETE FROM notifications');
     s.sql.prepare("INSERT INTO notifications (email, kind, actor, text, created_at) VALUES (?, 'approved', ?, 'Erin approved Ad camp-ok.', ?)").run(EDITOR, EDITOR2, new Date(mon.getTime() - 3600_000).toISOString());
-    assert.equal((await as(EDITOR, 'PUT', '/api/me/email', { summary_hour: hour })).body.summary_hour, hour);
-    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { summary_hour: hour })).status, 200);   // nothing new for Vic
+    s.sql.prepare("INSERT INTO notifications (email, kind, actor, text, created_at) VALUES (?, 'review_needed', ?, 'An ask is not an update.', ?)").run(EDITOR, EDITOR2, new Date(mon.getTime() - 3600_000).toISOString());
+    assert.equal((await as(EDITOR, 'PUT', '/api/me/email', { other: 'daily', roundup_hour: hour })).body.other, 'daily');
+    assert.equal((await as(VIEWER, 'PUT', '/api/me/email', { other: 'daily', roundup_hour: hour })).status, 200);   // nothing new for Vic
     const r = await run(mon);
-    assert.equal(r.body.working, true);
-    assert.equal(r.body.summaries.sent, 1);
-    assert.equal(r.body.summaries.empty, 1);
+    assert.equal(r.body.roundups.other, 1);
+    assert.ok(r.body.roundups.empty >= 1);
     const m = to(await emails(), EDITOR, 'summary');
     assert.equal(m.length, 1);
-    assert.match(m[0].text, /Subject: Your ad library summary: 1 update/);
+    assert.match(m[0].text, /Subject: Your ad library day: 1 update/);
     assert.match(m[0].text, /Erin approved Ad camp-ok/);
+    assert.doesNotMatch(m[0].text, /An ask is not an update/);
     assert.match(m[0].text, /List-Unsubscribe-Post: List-Unsubscribe=One-Click/);
-    assert.equal(to(await emails(), VIEWER, 'summary').length, 0, 'empty summaries are never sent');
-    assert.equal((await run(new Date(mon.getTime() + 20 * 60_000))).body.summaries.sent, 0, 'once a day');
-    // A weekend: no summaries or reminders at all.
+    assert.equal(to(await emails(), VIEWER, 'summary').length, 0, 'empty roundups are never sent');
+    assert.equal((await run(new Date(mon.getTime() + 20 * 60_000))).body.roundups.other, 0, 'once a day');
     const sat = new Date(mon.getTime() + 5 * 86_400_000);
     assert.equal((await run(sat)).body.working, false);
-    await as(EDITOR, 'PUT', '/api/me/email', { summary_hour: null });
-    await as(VIEWER, 'PUT', '/api/me/email', { summary_hour: null });
+    assert.equal((await run(sat)).body.roundups.other, 0, 'working days only (default)');
+    await as(EDITOR, 'PUT', '/api/me/email', { other: 'off' });
+    await as(VIEWER, 'PUT', '/api/me/email', { other: 'off' });
+  });
+
+  test('everything else weekly: on the chosen day and hour only', async () => {
+    clearOutbox();
+    const mon = nextMonday(3);
+    const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(mon));
+    s.sql.prepare("INSERT INTO notifications (email, kind, actor, text, created_at) VALUES (?, 'role', ?, 'Ada made you an editor.', ?)").run(EDITOR2, ADMIN, new Date(mon.getTime() - 86_400_000).toISOString());
+    await as(EDITOR2, 'PUT', '/api/me/email', { other: 'weekly', roundup_day: 2, roundup_hour: hour });   // Tuesday
+    assert.equal((await run(mon)).body.roundups.other, 0);
+    assert.equal((await run(new Date(mon.getTime() + 86_400_000))).body.roundups.other, 1);
+    assert.match(to(await emails(), EDITOR2, 'summary')[0].text, /Subject: Your ad library week/);
+    await as(EDITOR2, 'PUT', '/api/me/email', { other: 'off', roundup_day: 1, roundup_hour: 9 });
+  });
+
+  test('mentions: hourly roundup (one email an hour) and daily roundup (at the roundup time)', async () => {
+    clearOutbox();
+    s.sql.exec('DELETE FROM email_queue');
+    await as(ADMIN, 'PUT', '/api/me/email', { mentions: 'hourly' });
+    await as(EDITOR, 'POST', '/api/ads/camp-review/comments', { body: '@ada.admin one' });
+    await as(EDITOR, 'POST', '/api/ads/camp-ok/comments', { body: '@ada.admin two' });
+    const t = Date.now();
+    assert.equal((await run(new Date(t + 11 * 60_000))).body.mentions.hourly, 1);
+    assert.equal(to(await emails(), ADMIN, 'mention').length, 1);
+    await as(EDITOR, 'POST', '/api/ads/camp-review/comments', { body: '@ada.admin three' });
+    assert.equal((await run(new Date(t + 30 * 60_000))).body.mentions.hourly, 0, 'not twice in an hour');
+    assert.equal((await run(new Date(t + 75 * 60_000))).body.mentions.hourly, 1);
+    // Daily: nothing until the roundup time, then one email listing them.
+    clearOutbox();
+    const mon = nextMonday();
+    const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(mon));
+    await as(ADMIN, 'PUT', '/api/me/email', { mentions: 'daily', roundup_hour: hour });
+    await as(EDITOR, 'POST', '/api/ads/camp-review/comments', { body: '@ada.admin four' });
+    await as(EDITOR, 'POST', '/api/ads/camp-ok/comments', { body: '@ada.admin five' });
+    assert.equal((await run(new Date(Date.now() + 11 * 60_000))).body.mentions.emailed, 0);
+    assert.equal(to(await emails(), ADMIN, 'mention').length, 0);
+    assert.equal((await run(mon)).body.roundups.mentions, 1);
+    const m = to(await emails(), ADMIN, 'mention');
+    assert.equal(m.length, 1);
+    assert.match(m[0].text, /Subject: Your mentions: 2 mentions/);
+    await as(ADMIN, 'PUT', '/api/me/email', { mentions: 'now', roundup_hour: 9 });
+  });
+
+  test('asks twice a day: held for the next 9:00 / 14:00 slot, then one email; others still right away', async () => {
+    clearOutbox();
+    s.sql.exec('DELETE FROM email_queue');
+    await as(EDITOR, 'PATCH', '/api/sets/camp', { reviewer_email: '' });
+    await as(ADMIN, 'PUT', '/api/me/email', { asks: 'twice' });
+    await as(EDITOR, 'POST', '/api/sets/camp/rerendered', { kind: 'upload', count: 1 });
+    await as(EDITOR, 'POST', '/api/sets/camp/rerendered', { kind: 'upload', count: 2 });
+    let out = await emails();
+    assert.equal(to(out, ADMIN, 'review_needed').length, 0, 'held');
+    assert.equal(to(out, EDITOR2, 'review_needed').length, 2, 'others right away');
+    const held = s.sql.prepare("SELECT due_at FROM email_queue WHERE kind = 'ask' AND to_email = ? AND done_at IS NULL").all(ADMIN);
+    assert.equal(held.length, 2);
+    const slot = new Date(held[0].due_at);
+    assert.ok([9, 14].includes(Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23' }).format(slot))));
+    assert.equal((await run(new Date(slot.getTime() - 60_000))).body.asks.sent, 0);
+    assert.equal((await run(slot)).body.asks.sent, 1);
+    out = await emails();
+    const m = to(out, ADMIN, 'asks_digest');
+    assert.equal(m.length, 1);
+    assert.match(m[0].text, /Subject: 2 things need you in the ad library/);
+    assert.match(m[0].text, /twice a day/);
+    assert.match(m[0].text, /List-Unsubscribe: <https:\/\/staging-ads\.overyondrdev\.com\/me>/);
+    assert.equal((await run(slot)).body.asks.sent, 0, 'never twice');
+    await as(ADMIN, 'PUT', '/api/me/email', { asks: 'now' });
   });
 
   test('reminders: after 2 and 5 working days, never a third; then overdue and one bell note to the author', async () => {

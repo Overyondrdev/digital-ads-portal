@@ -15,7 +15,7 @@
 
 import { captureMessage, isStaging, type StagingEnv } from './staging';
 import { getSettings, type SettingsEnv } from './settings';
-import { ASKS, ITEM_GAP_MS, OPTIONAL } from './email-rules.js';
+import { ASKS, ITEM_GAP_MS, OPTIONAL, nextAskSlot } from './email-rules.js';
 
 export interface EmailEnv extends SettingsEnv {
   RESEND_API_KEY?: string;
@@ -46,8 +46,8 @@ export function appUrl(env: { APP_URL?: string }) {
   while (u.endsWith('/')) u = u.slice(0, -1);   // no trailing slash (a loop, not a regex: CodeQL)
   return u;
 }
-/** The Email settings panel (the app opens it from ?settings=email). */
-export const settingsUrl = (env: { APP_URL?: string }) => `${appUrl(env)}/?settings=email`;
+/** Your profile page with Email settings (/me; older links to /?settings=email open it too). */
+export const settingsUrl = (env: { APP_URL?: string }) => `${appUrl(env)}/me`;
 export const UNSUBSCRIBE_PATH = '/email/unsubscribe';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -106,7 +106,7 @@ export async function listHeaders(env: EmailEnv, email: string, kind: string): P
 
 // ------------------------------------------------------------------ the message
 
-export function renderEmail(m: Mail, settings = `${PORTAL}/?settings=email`): { html: string; text: string } {
+export function renderEmail(m: Mail, settings = `${PORTAL}/me`): { html: string; text: string } {
   const items = (m.items || []).slice(0, 25);
   const more = (m.items || []).length - items.length;
   const optional = OPTIONAL.includes(m.kind);
@@ -154,8 +154,21 @@ async function recipients(env: EmailEnv & StagingEnv, to: (string | null | undef
  */
 export async function sendEmail(env: EmailEnv & StagingEnv, to: (string | null | undefined)[], m: Mail, nowMs = Date.now()): Promise<string[]> {
   if (!(await emailOn(env))) return [];
-  const people = await recipients(env, to, m, nowMs);
+  let people = await recipients(env, to, m, nowMs);
   if (!people.length) return [];
+  // "Email twice a day" for asks: held for the next 9:00 / 14:00 Eastern working-day slot, then sent together.
+  if (ASKS.includes(m.kind) && m.kind !== 'asks_digest') {
+    const { results } = await env.DB.prepare(`SELECT email FROM email_prefs WHERE asks_mode = 'twice' AND email IN (${people.map(() => '?').join(',')})`)
+      .bind(...people).all<{ email: string }>();
+    const twice = new Set(results.map((r) => r.email));
+    if (twice.size) {
+      const ts = new Date(nowMs).toISOString(), due = nextAskSlot(new Date(nowMs));
+      await env.DB.batch([...twice].map((p) => env.DB.prepare('INSERT INTO email_queue (to_email, kind, actor, text, link, created_at, due_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(p, 'ask', m.actor ?? null, m.subject.slice(0, 300), m.link.slice(0, 500), ts, due)));
+      people = people.filter((p) => !twice.has(p));
+      if (!people.length) return [];
+    }
+  }
   const { html, text } = renderEmail(m, settingsUrl(env));
   const ts = new Date(nowMs).toISOString();
   const fromAddr = env.MAIL_FROM || 'ads@overyondrdev.com';

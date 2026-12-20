@@ -50,7 +50,7 @@ OPS_HEALTH_TOKEN`); until both match, Ops shows the check failing.
 **Second exception: `/email/unsubscribe?t=…`** (one-click unsubscribe from an email, RFC 8058; see "Email"). No
 session, because mail apps post it without cookies: the token is the authority. It is an HMAC-SHA256 signature over
 `<person>|<kind>`, keyed from the `RESEND_API_KEY` secret (staging: from its test-sign-in key), checked in constant time,
-and it can only do one thing: turn **mention emails** or **the daily summary** off for that one person. It reads and
+and it can only do one thing: set **mention emails** or **roundups of other updates** to Off for that one person. It reads and
 returns nothing else. `GET` only redirects to Email settings (behind the sign-in); a bad or old token is a 400 page.
 Asks have no such token. Rotating the Resend key makes old links stop working (they then just open Email settings).
 
@@ -231,7 +231,7 @@ written or marked read.
 | --- | --- | --- |
 | Ads uploaded or re-rendered: **review requested** | The campaign's **reviewer** (`ad_sets.reviewer_email`, migration `0007`); none set, or the reviewer made the ads: every editor and admin (as before) | Bell + email (`review_needed`), Slack if set |
 | **Needs changes** (status or thumbs-down) | Bell: every editor and admin, as before; the ad's **authors** (uploader and whoever last re-rendered or replaced it) get their own note | Bell; email to the authors (`changes_requested`, an ask) |
-| **Approved** (single, bulk or queue; only when the status changes) | The ad's authors | **Bell only** (and their daily summary, if they chose one); never Slack |
+| **Approved** (single, bulk or queue; only when the status changes) | The ad's authors | **Bell only** (and their roundup, if they chose one); never Slack |
 | **Reminders**: at most two per ask, after **2 and 5 working days** | The campaign's reviewer, else every editor, never the ad's own authors; one message per person per run, listing their ads | Bell + email (`review_reminder`); working days 8:00–18:00 New York |
 | **Overdue** (after the second reminder) | The ad's authors, once | Bell (`review_overdue`); the review queue marks the ad **Overdue** |
 
@@ -272,12 +272,29 @@ The platform's rule for every portal (website repo handbook 06 "Emails to people
 
 | Email | Trigger | To | Kind | When |
 | --- | --- | --- | --- | --- |
-| `review_needed` | ads uploaded or re-rendered | the campaign's reviewer, else every editor (not the uploader) | **Asked to act** | right away, every time |
-| `changes_requested` | needs changes / thumbs-down | the ad's authors (not the reviewer) | **Asked to act** | right away |
+| `review_needed` | ads uploaded or re-rendered | the campaign's reviewer, else every editor (not the uploader) | **Asked to act** | right away, every time (or twice a day) |
+| `changes_requested` | needs changes / thumbs-down | the ad's authors (not the reviewer) | **Asked to act** | right away (or twice a day) |
 | `review_reminder` | an ad still in review | reviewer(s), never its authors | **Asked to act** (reminder) | after 2, then 5 working days; never a third |
-| `mention` | `@dana.lee` in a comment, for people who can see the ad | the person mentioned | **Mentioned** (on by default) | after 10 minutes; 3+ pending = one email; ≤ 10 a day |
-| `summary` | unread bell notes since the last summary | people who picked a time | **Daily summary** (off by default) | working days, their hour; never empty |
-| — | approved, comments, suggestions, role changes, overdue | — | **Everything else** | bell only (and the summary) |
+| `asks_digest` | asks held for a "twice a day" person | that person | **Asked to act** | 9:00 and 14:00 Eastern, working days |
+| `mention` | `@dana.lee` in a comment, for people who can see the ad | the person mentioned | **Mentioned** | right away (after 10 minutes; 3+ = one email; ≤ 10 a day), or hourly / daily / weekly roundup, or off |
+| `summary` | unread "everything else" bell notes since the last roundup | people who chose a roundup | **Everything else** | off by default; daily or weekly roundup; never empty |
+| — | approved, comments, suggestions, role changes, overdue | — | **Everything else** | bell (and the roundup, if chosen) |
+
+**Each person chooses** (handbook 06 "Email settings: each person chooses"; owner, 20 Dec 2026), on their profile
+page **`/me`** (the avatar in the sidebar, *Email settings*, Notifications, and every email's footer; older
+`/?settings=email` links open it too):
+
+| Kind | Choices (default first) |
+| --- | --- |
+| Asked to act | Email right away · Email twice a day (9:00 and 14:00 Eastern, working days). Never off |
+| Mentioned | Email right away · Hourly roundup · Daily roundup · Weekly roundup · Off (bell only) |
+| Everything else | Off (bell only) · Daily roundup · Weekly roundup |
+
+Roundups: at the person's hour (8:00–18:00 Eastern, default 9:00), weekly on their day (default Monday), daily ones
+only on working days unless they turn that off. One email listing everything since the last one, never empty; a
+person on a roundup gets no separate emails for that kind. D1 `email_prefs` columns from migration `0010`
+(`asks_mode`, `mentions_mode`, `other_mode`, `roundup_hour`, `roundup_day`, `workdays_only`, last-roundup times);
+rows saved before them map over (`mentions = 0` → Off; `summary_hour = H` → Everything else: daily at H).
 
 - **Limits**: never an email about your own action; at most **one email per item per person per hour** for mentions
   and other optional mail (`email_log.item`, e.g. `ad:<id>`; a later one in that hour stays in the bell and the
@@ -286,14 +303,14 @@ The platform's rule for every portal (website repo handbook 06 "Emails to people
   emails per person per day (the rest stay in the bell and the summary); reminders and summaries only on working days
   8:00–18:00 New York (weekdays; public holidays are not skipped).
 - **Every email**: a subject naming the item and what is needed, one button, a plain-text part, "You're getting this
-  because …", a footer link to **Email settings** (`/?settings=email`), `List-Unsubscribe` (asks: the settings page;
-  mentions and summaries: the signed one-click link plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click`), From
+  because …", a footer link to **Email settings** (`/me`), `List-Unsubscribe` (asks: the settings page;
+  mentions and roundups: the signed one-click link (sets that kind to Off) plus `List-Unsubscribe-Post: List-Unsubscribe=One-Click`), From
   `ads@overyondrdev.com`, Reply-To the person who acted.
-- **Email settings** (everyone: sidebar → *Email settings*, or the link in Notifications; `GET/PUT /api/me/email`,
-  D1 `email_prefs`, migration `0009`): *Asked to act* (always on, locked, with the reason), *Mentions* (on/off),
-  *Daily summary* (off, or 8:00–17:00 Eastern). Changes are logged in `activity`.
-- **The cron** (`*/5 * * * *`, still the Worker's only one; `runMailJobs`): mention emails that have waited 10
-  minutes; on working days 8:00–18:00 New York, summaries due and review reminders. Mentions wait in `email_queue`.
+- **Email settings API**: `GET/PUT /api/me/email` (`asks`, `mentions`, `other`, `roundup_hour`, `roundup_day`,
+  `workdays_only`; the answer also lists each choice with its one-line help). Changes are logged in `activity`.
+- **The cron** (`*/5 * * * *`, still the Worker's only one; `runMailJobs`): mentions (right away / hourly), held asks
+  at their slot, roundups due; on working days 8:00–18:00 New York, review reminders. Mentions and held asks wait in
+  `email_queue`.
 - **Staging**: no crons. `POST /__staging/email-run` `{at}` (CI key) runs the same job as if it were `at`;
   `POST /__staging/reminders` `{days, at}` runs the reminders at any hour, pretending `days` more working days passed.
 

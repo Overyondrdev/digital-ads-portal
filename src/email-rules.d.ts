@@ -18,5 +18,13 @@ export function reminderDue(workingDays: number, sent: number): number;
 export function isOverdue(workingDays: number): boolean;
 export function parseMentions(body: string, domains?: string[]): string[];
 export function planMentions<T extends { due_at: string }>(rows: T[], sentToday: number, now: Date | string): { emails: T[][]; toSummary: T[]; wait: T[] };
-export function summaryDue(pref: { summary_hour: number | null; last_summary_at: string | null }, now: Date | string): boolean;
 export function hourLabel(h: number): string;
+export const ASK_SLOTS: number[];
+export const MODES: { asks: string[]; mentions: string[]; other: string[] };
+export interface EmailChoices { asks: string; mentions: string; other: string; roundup_hour: number; roundup_day: number; workdays_only: boolean; last_mentions_roundup_at: string | null; last_other_roundup_at: string | null }
+export const DEFAULT_PREFS: { asks: string; mentions: string; other: string; roundup_hour: number; roundup_day: number; workdays_only: boolean };
+export function mapPrefs(row: Record<string, any> | null | undefined): EmailChoices;
+export function nyTime(date: string, hour: number): Date;
+export function nextAskSlot(now: Date | string): string;
+export function roundupDue(mode: string, prefs: { roundup_hour: number; roundup_day: number; workdays_only: boolean }, lastAt: string | null, now: Date | string): boolean;
+export function hourlyDue(oldestDueAt: string | null, lastEmailAt: string | null, now: Date | string): boolean;

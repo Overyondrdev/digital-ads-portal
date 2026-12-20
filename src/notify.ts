@@ -1,6 +1,6 @@
 // Notifications: an in-app inbox for everyone (the bell), email only when the platform's email rule allows it
 // (src/email.ts + src/email-rules.js: asks right away, mentions after 10 minutes, everything else bell + the optional
-// daily summary; Resend, once the RESEND_API_KEY secret is set) and optional Slack messages.
+// roundups each person chooses; Resend, once the RESEND_API_KEY secret is set) and optional Slack messages.
 // Slack: set the secret SLACK_WEBHOOK_URL (an incoming-webhook URL for the channel) with
 //   npx wrangler -c wrangler.toml secret put SLACK_WEBHOOK_URL
 // Without it, notifications are in-app only.

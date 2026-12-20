@@ -6,7 +6,7 @@
 //     can't be switched off), every time: asks are never held back by the hourly limit (handbook PR #148).
 //   - Needs changes / thumbs-down: the bell as before (editors and the ad's authors); email to the authors (an ask:
 //     "changes requested").
-//   - Approved: the authors, bell only (plus their daily summary, if they chose one). Never Slack.
+//   - Approved: the authors, bell only (plus their roundup, if they chose one). Never Slack.
 //   - Reminders (cron, working days 8:00–18:00 New York; staging: POST /__staging/reminders): at most two per ask,
 //     after 2 and 5 working days. After the second the ad shows as overdue in the review queue and the person who asked
 //     gets one bell note. A new version of the ad (re-render, replaced file, status back to in review) is a new ask.
@@ -75,7 +75,7 @@ export async function reviewOutcome(env: ReviewEnv, ids: string[], status: 'appr
       : `${first(who.email)} asked for changes on ${one ? one.title : ads.length + ' of your ads'}.`;
     const link = sameSet ? `${appUrl(env)}/c/${setId}/ads${one ? '#ad=' + one.id : ''}` : `${appUrl(env)}/`;
     const note = { kind, actor: who.email, setId: sameSet ? setId : null, adId: one ? one.id : null, text, slack: approved ? false : undefined };
-    // Approved is news, not an ask: the bell only (and the person's daily summary). Changes requested is an ask: email.
+    // Approved is news, not an ask: the bell only (and the person’s roundup). Changes requested is an ask: email.
     if (approved) { await notify(env, [person], note, ctx); continue; }
     await notify(env, [person], note, ctx, {
       to: [person], kind, actionNeeded: true, replyTo: who.email, actor: who.email, item: sameSet ? `changes:${setId}` : null,

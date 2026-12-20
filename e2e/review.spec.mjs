@@ -74,7 +74,7 @@ test('reminders: each reviewer once per ask, at most twice (2 and 5 working days
   expect(mails[0].text).toMatch(/Subject: Reminder: review/);
   expect(mails[0].text).toContain('Back to School 2027 (staging)');
   expect(mails[0].text).toMatch(/You’re getting this because/);
-  expect(mails[0].text).toMatch(/List-Unsubscribe: <https:\/\/staging-ads\.overyondrdev\.com\/\?settings=email>/);
+  expect(mails[0].text).toMatch(/List-Unsubscribe: <https:\/\/staging-ads\.overyondrdev\.com\/me>/);
   await erin.context().close();
 });
 

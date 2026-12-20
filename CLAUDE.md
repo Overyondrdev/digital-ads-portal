@@ -21,7 +21,7 @@ display ads; editors' copy changes re-render the ads in the browser. README.md d
 - Sign-in on everything except the token-only `GET /api/ops/health` (Yondr Ops' deep check: `X-Ops-Token` equal to the
   `OPS_HEALTH_TOKEN` secret, one read of `ads`, `{ ok, db_ms }` only; otherwise 401). Keep it free of personal data.
   And the one-click unsubscribe `POST /email/unsubscribe?t=…` (README "Sign-in"): a signed token that can only turn
-  one person's mention emails or daily summary off; `GET` redirects to Email settings.
+  one person's mention emails or roundups of other updates to Off; `GET` redirects to Email settings.
 - Email follows the platform's email rule (handbook 06 "Emails to people"; README "The email rule"): asks right away
   and locked on, mentions after 10 minutes, everything else bell + optional daily summary. New emails go through
   `sendEmail` with a `why`, an `item` and the `actor`, and are classified in `src/email-rules.js`.

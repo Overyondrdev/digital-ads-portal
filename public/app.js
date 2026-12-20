@@ -134,9 +134,9 @@
       action: isEditor() ? { label: 'New campaign', icon: 'plus', onClick: later(function () { campaignSetForm(null); }) } : null,
       groups: groups,
       foot: [{ id: 'help', label: 'Help', icon: 'help', onClick: later(function () { togglePop('help-menu', 'help'); }) },
-        { id: 'email', label: 'Email settings', icon: 'gear', onClick: later(function () { emailSettings(); }) },
+        { id: 'email', label: 'Email settings', icon: 'gear', href: '/me' },
         { id: 'signout', label: 'Sign out', icon: 'signout', href: SIGN_OUT }],
-      me: { email: me, name: fullName(me), role: roleLabel },
+      me: { email: me, name: fullName(me), role: roleLabel, href: '/me' },
     });
     shell.roleLabel = roleLabel;
     // The tool name goes home like All campaigns; on phones it closes the drawer too.
@@ -154,7 +154,7 @@
   function markShell() {
     if (!shell) return;
     var r = parse();
-    shell.setActive(r.view === 'campaign' ? 'c:' + r.id : r.view === 'home' ? 'home' : r.view);
+    shell.setActive(r.view === 'campaign' ? 'c:' + r.id : r.view === 'home' ? 'home' : r.view === 'me' ? 'email' : r.view);
   }
 
   function ago(iso) {
@@ -1638,12 +1638,13 @@
   }
 
   // ---------------------------------------------------------------- pages and routing
-  var APP = /^\/(?:c\/([a-z0-9-]{2,160})(?:\/(overview|ads|placements|copy|files|edit))?\/?|people\/?|review\/?|index\.html)?$/;
+  var APP = /^\/(?:c\/([a-z0-9-]{2,160})(?:\/(overview|ads|placements|copy|files|edit))?\/?|people\/?|review\/?|me\/?|index\.html)?$/;
   function parse() {
     var m = APP.exec(location.pathname);
     if (m && m[1]) return { view: 'campaign', id: m[1], tab: m[2] || 'overview' };
     if (/^\/people\/?$/.test(location.pathname)) return { view: 'people' };
     if (/^\/review\/?$/.test(location.pathname)) return { view: 'review' };
+    if (/^\/me\/?$/.test(location.pathname)) return { view: 'me' };
     return { view: 'home' };
   }
   function navigate(url, replace) {
@@ -1672,6 +1673,7 @@
     try { switcher.hidePopover(); } catch (e) { /* not open */ }
     if (r.view === 'people') return showPeople();
     if (r.view === 'review') return showReview();
+    if (r.view === 'me') return (me ? Promise.resolve() : api('me').then(applyMe)).then(showMe);
     if (r.view === 'campaign') return showCampaign(r.id, r.tab);
     return showHome();
   }
@@ -2099,58 +2101,85 @@
     }).catch(function (e) { box.innerHTML = ''; box.appendChild(h('p', { class: 'notice', text: e.message })); });
     return box;
   }
-  // ---------------------------------------------------------------- Email settings (everyone; src/mail-jobs.ts)
-  // The platform's one Email settings panel (handbook 06 "Emails to people"): Asked to act (always on, locked),
-  // Mentions (on/off), Daily summary (off or an hour, Eastern). Opened from the sidebar, the bell and ?settings=email.
-  function emailSettings() {
-    var body = h('div', { style: 'padding:20px', 'data-email-settings': '' }, [h('p', { class: 'loading', text: 'Loading…' })]);
-    sheet('Email settings', body);
-    api('me/email').then(function (r) {
-      body.innerHTML = '';
-      var status = h('p', { class: 'hint', style: 'margin:0 0 12px', 'data-email-status': '', text: r.email.staging ? 'Staging: emails are kept in the Outbox and never sent.'
-        : r.email.configured ? 'Emails come from ads@overyondrdev.com, only when they need you. Everything else is in the bell.'
-          : 'Email isn’t set up yet, so nothing is emailed. Your choices are kept for when it is.' });
-      var save = function (change, undo, ctl, done) {
-        ctl.disabled = true;
-        return api('me/email', { method: 'PUT', body: change }).then(function (res) { r = res; toast(done(res)); })
-          .catch(function (e) { undo(); toast(e.message); }).then(function () { ctl.disabled = false; });
-      };
-      var row = function (ctl, id, label, help) {
-        return h('div', { class: 'setting-row', style: 'display:flex;gap:12px;align-items:flex-start;margin-top:16px' }, [ctl,
-          h('div', {}, [h('label', { for: id, style: 'font-weight:600', text: label }), h('p', { id: id + '-help', class: 'hint', style: 'margin:4px 0 0', text: help })])]);
-      };
-      var asks = h('input', { type: 'checkbox', id: 'em-asks', checked: true, disabled: true, 'aria-describedby': 'em-asks-help' });
-      var mentions = h('input', { type: 'checkbox', id: 'em-mentions', checked: !!r.mentions, 'aria-describedby': 'em-mentions-help' });
-      mentions.addEventListener('change', function () {
-        save({ mentions: mentions.checked }, function () { mentions.checked = !mentions.checked; }, mentions, function (res) { return 'Mention emails ' + (res.mentions ? 'on' : 'off'); });
-      });
-      var summary = h('select', { class: 'input', id: 'em-summary', style: 'width:auto;margin-top:6px', 'aria-describedby': 'em-summary-help' },
-        [h('option', { value: '', text: 'Off', selected: r.summary_hour === null })].concat(r.summary_hours.map(function (hr) {
-          return h('option', { value: String(hr), text: hr + ':00 (' + r.timezone + ')', selected: r.summary_hour === hr });
-        })));
-      var prevSummary = summary.value;
-      summary.addEventListener('change', function () {
-        var v = summary.value === '' ? null : parseInt(summary.value, 10);
-        save({ summary_hour: v }, function () { summary.value = prevSummary; }, summary, function (res) {
-          prevSummary = summary.value;
-          return res.summary_hour === null ? 'Daily summary off' : 'Daily summary at ' + res.summary_hour + ':00';
-        });
-      });
-      body.appendChild(status);
-      body.appendChild(row(asks, 'em-asks', 'Asked to act (always on)', r.asks.reason + ' Asks come right away; a reminder comes at most twice, after 2 and 5 working days.'));
-      body.appendChild(row(mentions, 'em-mentions', 'Mentions', 'When someone @mentions you in a comment: one email after 10 minutes (three or more become one email), at most 10 a day.'));
-      body.appendChild(h('div', { class: 'setting-row', style: 'margin-top:16px' }, [h('label', { for: 'em-summary', style: 'font-weight:600;display:block', text: 'Daily summary' }), summary,
-        h('p', { id: 'em-summary-help', class: 'hint', style: 'margin:4px 0 0', text: 'Everything else (approvals, comments, role changes) stays in the bell. Pick a time to get one email a day on working days with what’s new; nothing is sent when there’s nothing new.' })]));
-      body.appendChild(h('p', { class: 'hint', style: 'margin:18px 0 0', text: 'You’re never emailed about your own actions. Mentions about the same ad come at most once an hour; asks always come right away.' }));
-    }).catch(function (e) { body.innerHTML = ''; body.appendChild(h('p', { class: 'notice', text: e.message })); });
+  // ---------------------------------------------------------------- Your profile and Email settings (everyone; src/mail-jobs.ts)
+  // /me (the avatar in the sidebar, "Email settings", the bell, and every email's footer). The platform's Email settings
+  // (handbook 06 "Email settings: each person chooses"): three rows, each one choice with a line explaining it; the
+  // roundup time appears only when a roundup is picked. Each change is saved at once.
+  function showMe() {
+    var changed = showView('me');
+    document.title = 'Your profile · Ad library · Yondr';
+    var root = $('[data-view="me"]');
+    root.innerHTML = '';
+    root.appendChild(h('div', { class: 'home-head' }, [h('div', {}, [h('p', { class: 'eyebrow', text: 'Your profile' }),
+      h('h1', { id: 'me-title', tabindex: '-1', text: me ? fullName(me) : 'Your profile' })]), helpLink('email-settings', 'Email settings')]));
+    if (me) root.appendChild(h('p', { class: 'muted-ink', style: 'margin:0 0 4px', text: me + ' · ' + (ROLE_NAMES[role] || role) }));
+    var panel = h('div', { class: 'panel', style: 'margin-top:16px;max-width:640px', 'data-email-settings': '' }, [h('h2', { id: 'email-title', text: 'Email settings' }), h('p', { class: 'loading', text: 'Loading…' })]);
+    root.appendChild(panel);
+    if (changed) landed('#me-title');
+    return api('me/email').then(function (r) { if (view === 'me') paintEmailSettings(panel, r); })
+      .catch(function (e) { panel.innerHTML = ''; panel.appendChild(h('p', { class: 'notice', text: e.message })); });
   }
-  // From an email's footer: /?settings=email opens the panel once the app has loaded.
+  function paintEmailSettings(box, r) {
+    box.innerHTML = '';
+    box.appendChild(h('h2', { id: 'email-title', text: 'Email settings' }));
+    box.appendChild(h('p', { class: 'hint', style: 'margin:4px 0 4px', 'data-email-status': '', text: r.email.staging ? 'Staging: emails are kept in the Outbox and never sent.'
+      : r.email.configured ? 'Emails come from ads@overyondrdev.com. Choose how and how often; everything is in the bell either way.'
+        : 'Email isn’t set up yet, so nothing is emailed. Your choices are kept for when it is.' }));
+    var helpFor = function (kind, v) { var c = r.choices[kind].filter(function (x) { return x.value === v; })[0]; return c ? c.help : ''; };
+    var fields = {};
+    function save(change, ctl) {
+      ctl.disabled = true;
+      return api('me/email', { method: 'PUT', body: change }).then(function (res) { r = res; toast('Email settings saved'); paintRoundup(); paintHelp(); })
+        .catch(function (e) { toast(e.message); paintEmailSettings(box, r); }).then(function () { ctl.disabled = false; });
+    }
+    function row(kind, label, extra) {
+      var id = 'em-' + kind;
+      var sel = h('select', { class: 'input', id: id, style: 'width:auto;max-width:100%', 'aria-describedby': id + '-help' }, r.choices[kind].map(function (c) {
+        return h('option', { value: c.value, text: c.label, selected: r[kind] === c.value });
+      }));
+      sel.addEventListener('change', function () { var b = {}; b[kind] = sel.value; save(b, sel); });
+      fields[kind] = sel;
+      return h('div', { class: 'setting-row', style: 'margin-top:16px' }, [h('label', { for: id, style: 'font-weight:600;display:block;margin-bottom:6px', text: label }), sel,
+        h('p', { id: id + '-help', class: 'hint', style: 'margin:4px 0 0', 'data-help': kind }), extra || null]);
+    }
+    function paintHelp() {
+      ['asks', 'mentions', 'other'].forEach(function (k) {
+        var p = box.querySelector('[data-help="' + k + '"]');
+        if (p) p.textContent = helpFor(k, r[k]) + (k === 'asks' ? ' Never off: work would wait without them. Reminders: at most two, after 2 and 5 working days.' : '');
+      });
+    }
+    box.appendChild(row('asks', 'Asked to act'));
+    box.appendChild(row('mentions', 'Mentioned'));
+    box.appendChild(row('other', 'Everything else'));
+    // The roundup time: only when a daily or weekly roundup is picked.
+    var hour = h('select', { class: 'input', id: 'em-hour', style: 'width:auto' }, r.roundup_hours.map(function (x) { return h('option', { value: String(x), text: x + ':00', selected: r.roundup_hour === x }); }));
+    hour.addEventListener('change', function () { save({ roundup_hour: parseInt(hour.value, 10) }, hour); });
+    var day = h('select', { class: 'input', id: 'em-day', style: 'width:auto' }, r.days.map(function (d, i) { return h('option', { value: String(i), text: d, selected: r.roundup_day === i }); }));
+    day.addEventListener('change', function () { save({ roundup_day: parseInt(day.value, 10) }, day); });
+    var work = h('input', { type: 'checkbox', id: 'em-workdays', checked: !!r.workdays_only });
+    work.addEventListener('change', function () { save({ workdays_only: work.checked }, work); });
+    var dayWrap = h('label', { for: 'em-day', style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, ['Weekly on', day]);
+    var workWrap = h('label', { for: 'em-workdays', style: 'display:flex;gap:8px;align-items:center' }, [work, 'Daily roundups only on working days']);
+    var roundup = h('fieldset', { class: 'setting-row', 'data-roundup': '', style: 'margin:18px 0 0;padding:12px 14px;border:1px solid var(--y-rule, #E7ECDF);border-radius:12px;display:grid;gap:10px' }, [
+      h('legend', { style: 'font-weight:600;padding:0 4px', text: 'Roundup time' }),
+      h('label', { for: 'em-hour', style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, ['At', hour, r.timezone]), dayWrap, workWrap,
+      h('p', { class: 'hint', style: 'margin:0', text: 'A roundup is one email listing everything since the last one. Nothing is sent when there’s nothing new.' })]);
+    box.appendChild(roundup);
+    function paintRoundup() {
+      var modes = [r.mentions, r.other];
+      var weekly = modes.indexOf('weekly') >= 0, daily = modes.indexOf('daily') >= 0;
+      roundup.hidden = !weekly && !daily;
+      dayWrap.hidden = !weekly;
+      workWrap.hidden = !daily;
+    }
+    paintRoundup();
+    paintHelp();
+    box.appendChild(h('p', { class: 'hint', style: 'margin:18px 0 0', text: 'You’re never emailed about your own actions. Every email has an Email settings link, and your mail app’s Unsubscribe turns mentions or roundups off in one click.' }));
+  }
+  // Older links (/?settings=email) and the sidebar open the profile page.
+  function emailSettings() { navigate('/me'); }
   function openSettingsFromLink() {
-    var q = new URLSearchParams(location.search);
-    if (q.get('settings') !== 'email') return;
-    q.delete('settings');
-    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
-    emailSettings();
+    if (new URLSearchParams(location.search).get('settings') === 'email') navigate('/me', true);
   }
 
   // Deleted ads, files and placements are never erased: admins see them here and can restore them.

@@ -2,11 +2,13 @@
 // as pure functions: the kinds, the limits, New York working time, reminders, mention parsing and bundling.
 // Plain JS (with ./email-rules.d.ts) so the unit tests import it directly. src/email.ts and src/mail-jobs.ts use it.
 //
-//   Asked to act  (review requested, changes requested, reminders): right away, can't be switched off.
-//   Mentioned     (@name in a comment): after 10 minutes; 3 or more pending = one email; on by default, can be off.
-//   Everything else (approved, comments, suggestions, roles): bell only, plus the optional daily summary.
+//   Asked to act  (review requested, changes requested, reminders): right away (or twice a day), never off.
+//   Mentioned     (@name in a comment): right away after 10 minutes (3+ = one email), or an hourly/daily/weekly
+//                 roundup, or off.
+//   Everything else (approved, comments, suggestions, roles, overdue): bell only, or a daily/weekly roundup.
+// Each person picks (handbook 06 "Email settings: each person chooses"); the defaults are the first choice of each.
 
-export const ASKS = ['review_needed', 'changes_requested', 'review_reminder'];
+export const ASKS = ['review_needed', 'changes_requested', 'review_reminder', 'asks_digest'];
 export const OPTIONAL = ['mention', 'summary'];
 export const MENTION_DELAY_MIN = 10;
 export const MENTION_BUNDLE = 3;
@@ -14,7 +16,80 @@ export const MENTION_DAILY_CAP = 10;
 export const ITEM_GAP_MS = 60 * 60 * 1000;      // one email per item per person per hour
 export const REMINDER_AFTER = [2, 5];           // working days; never more than two reminders per ask
 export const WORK_START = 8, WORK_END = 18;     // 8:00–18:00 New York, Monday to Friday
-export const SUMMARY_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+export const SUMMARY_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];   // roundup hours, 8:00–18:00 Eastern
+export const ASK_SLOTS = [9, 14];               // "Email twice a day": 9:00 and 14:00 Eastern, working days
+
+// Each person's choices (handbook 06 "Email settings: each person chooses"), default first.
+export const MODES = {
+  asks: ['now', 'twice'],
+  mentions: ['now', 'hourly', 'daily', 'weekly', 'off'],
+  other: ['off', 'daily', 'weekly'],
+};
+export const DEFAULT_PREFS = { asks: 'now', mentions: 'now', other: 'off', roundup_hour: 9, roundup_day: 1, workdays_only: true };
+
+/**
+ * A person's choices from their email_prefs row (or none). Rows saved before the choices existed map over without
+ * losing anything: mentions = 0 → Off; summary_hour = H → Everything else: daily roundup at H.
+ */
+export function mapPrefs(row) {
+  const r = row || {};
+  const pick = (v, list, d) => (list.includes(v) ? v : d);
+  const legacyOther = r.summary_hour !== null && r.summary_hour !== undefined ? 'daily' : 'off';
+  const hour = Number.isInteger(r.roundup_hour) ? r.roundup_hour : Number.isInteger(r.summary_hour) ? r.summary_hour : DEFAULT_PREFS.roundup_hour;
+  return {
+    asks: pick(r.asks_mode, MODES.asks, 'now'),
+    mentions: pick(r.mentions_mode, MODES.mentions, r.mentions === 0 ? 'off' : 'now'),
+    other: pick(r.other_mode, MODES.other, legacyOther),
+    roundup_hour: SUMMARY_HOURS.includes(hour) ? hour : DEFAULT_PREFS.roundup_hour,
+    roundup_day: Number.isInteger(r.roundup_day) && r.roundup_day >= 0 && r.roundup_day <= 6 ? r.roundup_day : DEFAULT_PREFS.roundup_day,
+    workdays_only: r.workdays_only === null || r.workdays_only === undefined ? true : r.workdays_only !== 0,
+    last_mentions_roundup_at: r.last_mentions_roundup_at ?? null,
+    last_other_roundup_at: r.last_other_roundup_at ?? r.last_summary_at ?? null,
+  };
+}
+
+/** The UTC instant of `hour`:00 New York time on `date` (YYYY-MM-DD). */
+export function nyTime(date, hour) {
+  const base = Date.parse(nyMidnight(date + 'T12:00:00Z')) + hour * 3600_000;
+  for (const adj of [0, -3600_000, 3600_000]) {   // the day the clocks change
+    const p = nyParts(new Date(base + adj));
+    if (p.date === date && p.hour === hour) return new Date(base + adj);
+  }
+  return new Date(base);
+}
+
+/** The next "twice a day" slot (9:00 or 14:00 Eastern on a working day) after `now`. */
+export function nextAskSlot(now) {
+  const t = (now instanceof Date ? now : new Date(now)).getTime();
+  let day = nyParts(new Date(t)).date;
+  for (let i = 0; i < 10; i++) {
+    if (isWorkday(day)) for (const h of ASK_SLOTS) { const at = nyTime(day, h); if (at.getTime() > t) return at.toISOString(); }
+    const d = new Date(day + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 1);
+    day = d.toISOString().slice(0, 10);
+  }
+  return new Date(t + 86_400_000).toISOString();
+}
+
+/**
+ * Is a daily or weekly roundup due now? Daily: the person's hour, on working days only if they chose that. Weekly: the
+ * person's day and hour. Never twice on the same New York day.
+ */
+export function roundupDue(mode, prefs, lastAt, now) {
+  if (mode !== 'daily' && mode !== 'weekly') return false;
+  const p = nyParts(now);
+  if (p.hour !== Number(prefs.roundup_hour)) return false;
+  if (lastAt && nyParts(lastAt).date === p.date) return false;
+  if (mode === 'weekly') return p.weekday === Number(prefs.roundup_day);
+  return !prefs.workdays_only || (p.weekday >= 1 && p.weekday <= 5);
+}
+
+/** Hourly mention roundup: the oldest waiting mention is 10 minutes old and the last mention email is an hour old. */
+export function hourlyDue(oldestDueAt, lastEmailAt, now) {
+  const t = now instanceof Date ? now.getTime() : Date.parse(now);
+  if (!oldestDueAt || Date.parse(oldestDueAt) > t) return false;
+  return !lastEmailAt || t - Date.parse(lastEmailAt) >= ITEM_GAP_MS;
+}
 export const TZ = 'America/New_York';
 
 const fmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' });
@@ -112,14 +187,6 @@ export function planMentions(rows, sentToday, now) {
     else out.toSummary.push(r);
   }
   return out;
-}
-
-/** Is it this person's summary time? (Their hour, a working day, and not already done today.) */
-export function summaryDue(pref, now) {
-  if (pref.summary_hour === null || pref.summary_hour === undefined) return false;
-  const p = nyParts(now);
-  if (!isWorkingTime(now) || p.hour !== Number(pref.summary_hour)) return false;
-  return !pref.last_summary_at || nyParts(pref.last_summary_at).date !== p.date;
 }
 
 /** "9:00" for an hour (New York time). */

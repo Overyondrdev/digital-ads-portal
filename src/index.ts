@@ -748,7 +748,7 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
     return json(r.body, r.status);
   }
   if (seg[0] === 'me' && seg[1] === 'tour' && m === 'POST') return setTourRole(request, env, who);
-  // Your own Email settings (src/mail-jobs.ts): mentions, daily summary; "asked to act" is always on.
+  // Your own Email settings (src/mail-jobs.ts): how and how often, per kind; "asked to act" is never off.
   if (seg[0] === 'me' && seg[1] === 'email' && seg.length === 2) return emailPrefsApi(request, env, email);
   if (seg[0] === 'me') { await seen(env, email); return json({ email, role: who.role, owner: who.owner, tourRole: await tourRole(env, email), settings: await getSettings(env) }); }
   if (seg[0] === 'help' && seg[1] === 'contacts' && m === 'GET') return helpContacts(env);
@@ -850,7 +850,7 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   // The Yondr home's hub API lives on the binding-only entrypoint `Hub` (below; src/hub.js), never on the public host.
   if (url.pathname.startsWith(HUB_PREFIX)) return err(404, 'Not found.');
   // One-click unsubscribe from an email (RFC 8058): no session, the signed token is the authority, and it can only turn
-  // one optional kind (mentions or the daily summary) off for one person. GET just opens Email settings.
+  // one optional kind (mentions or roundups of other updates) to Off for one person. GET just opens Email settings.
   if (url.pathname === UNSUBSCRIBE_PATH) return unsubscribe(request, env, url);
   const email = await signedInEmail(request, env);
   // The staging twin's tools (test sign-in, reset, sample data, Outbox). A plain 404 in production: see src/staging.ts.
