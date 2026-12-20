@@ -55,16 +55,24 @@ export async function getPrefs(env: MailEnv, email: string): Promise<Prefs> {
   const r = await env.DB.prepare('SELECT * FROM email_prefs WHERE email = ?').bind(email.toLowerCase()).first<Record<string, any>>();
   return mapPrefs(r);
 }
+const COLUMNS: Record<keyof Choice, string> = { asks: 'asks_mode', mentions: 'mentions_mode', other: 'other_mode', roundup_hour: 'roundup_hour', roundup_day: 'roundup_day', workdays_only: 'workdays_only' };
+const dbValue = (k: keyof Choice, v: unknown) => (k === 'workdays_only' ? (v ? 1 : 0) : v);
+/**
+ * Save only what changed (two quick changes from the page must not overwrite each other). A new row starts from the
+ * person's current choices (the defaults, or what older settings map to).
+ */
 async function savePrefs(env: MailEnv, email: string, change: Partial<Choice>): Promise<Prefs> {
-  const next = { ...(await getPrefs(env, email)), ...change };
-  await env.DB.prepare(`INSERT INTO email_prefs (email, asks_mode, mentions_mode, other_mode, roundup_hour, roundup_day, workdays_only, mentions, summary_hour, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(email) DO UPDATE SET asks_mode = excluded.asks_mode, mentions_mode = excluded.mentions_mode, other_mode = excluded.other_mode,
-      roundup_hour = excluded.roundup_hour, roundup_day = excluded.roundup_day, workdays_only = excluded.workdays_only,
-      mentions = excluded.mentions, summary_hour = excluded.summary_hour, updated_at = excluded.updated_at`)
-    .bind(email.toLowerCase(), next.asks, next.mentions, next.other, next.roundup_hour, next.roundup_day, next.workdays_only ? 1 : 0,
-      next.mentions === 'off' ? 0 : 1, next.other === 'daily' ? next.roundup_hour : null, new Date().toISOString()).run();
-  return next;
+  const who = email.toLowerCase();
+  const cur = await getPrefs(env, who);
+  const next = { ...cur, ...change };
+  const keys = Object.keys(change) as (keyof Choice)[];
+  const all = Object.keys(COLUMNS) as (keyof Choice)[];
+  const set = keys.map((k) => `${COLUMNS[k]} = excluded.${COLUMNS[k]}`);
+  if ('mentions' in change) set.push('mentions = excluded.mentions');   // keep the 0009 column in step
+  await env.DB.prepare(`INSERT INTO email_prefs (email, ${all.map((k) => COLUMNS[k]).join(', ')}, mentions, updated_at) VALUES (?, ${all.map(() => '?').join(', ')}, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET ${[...set, 'updated_at = excluded.updated_at'].join(', ')}`)
+    .bind(who, ...all.map((k) => dbValue(k, next[k])), next.mentions === 'off' ? 0 : 1, new Date().toISOString()).run();
+  return getPrefs(env, who);
 }
 const describePrefs = (p: Prefs, configured: boolean, staging: boolean) => ({
   asks: p.asks, mentions: p.mentions, other: p.other,

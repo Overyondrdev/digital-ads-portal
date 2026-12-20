@@ -157,6 +157,14 @@ describe('the email rule in the ad library (staging Outbox)', () => {
     assert.match((await as(VIEWER, 'GET', '/me')).body, /data-view="me"/);
   });
 
+  test('two quick changes don’t overwrite each other (each saves only what changed)', async () => {
+    await Promise.all([as(EDITOR2, 'PUT', '/api/me/email', { roundup_day: 3 }), as(EDITOR2, 'PUT', '/api/me/email', { mentions: 'hourly' }),
+      as(EDITOR2, 'PUT', '/api/me/email', { other: 'weekly' })]);
+    const r = (await as(EDITOR2, 'GET', '/api/me/email')).body;
+    assert.deepEqual([r.roundup_day, r.mentions, r.other], [3, 'hourly', 'weekly']);
+    await as(EDITOR2, 'PUT', '/api/me/email', { roundup_day: 1, mentions: 'now', other: 'off' });
+  });
+
   test('settings saved before the choices existed map over (mentions off, daily summary at 15:00)', async () => {
     s.sql.prepare('INSERT OR REPLACE INTO email_prefs (email, mentions, summary_hour) VALUES (?, 0, 15)').run(VIEWER);
     const r = (await as(VIEWER, 'GET', '/api/me/email')).body;
