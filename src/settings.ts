@@ -1,21 +1,24 @@
 // Process settings: how the ad library's review process works, changeable by an admin without a deploy.
 // Each setting has a default here (the configuration, optionally set per Worker with a var of the same name in
-// upper case, e.g. SEPARATE_REVIEWER = "on", REMINDER_DAYS = "5"); an admin's choice on the People page is stored in D1
+// upper case, e.g. SEPARATE_REVIEWER = "on"); an admin's choice on the People page is stored in D1
 // `settings` (migration 0006) and wins. Every change is logged in `activity`.
 //
 //   separate_reviewer    A different person must approve. When on, nobody can approve an ad they uploaded or last
 //                        re-rendered/replaced (single, bulk or review queue), and uploads can't start as Approved.
 //                        Default OFF: any editor can approve any ad.
-//   email_notifications  Email people about reviews (review requested, changes requested, approved, the daily
-//                        reminder). Default ON, but nothing is sent until the RESEND_API_KEY secret is set
-//                        (src/email.ts); the bell works either way.
-//   reminder_days        The daily reminder: each reviewer is emailed (and told in the bell) about ads that have
-//                        waited longer than this many days. Default 3; 0 = no reminders.
+//   email_notifications  The ad library's master switch for email (review requests, changes requested, reminders,
+//                        mentions, daily summaries). Default ON, but nothing is sent until the RESEND_API_KEY secret is
+//                        set (src/email.ts); the bell works either way. What each person gets follows the platform's
+//                        email rule (src/email-rules.js) and their own Email settings (src/mail-jobs.ts).
+//
+// Retired (20 Dec 2026): `reminder_days`. The platform's email rule fixes reminders at two per ask, after 2 and 5
+// working days (src/email-rules.js), so a "remind after N days, every day" number could break the cap. A stored row is
+// ignored (getSettings skips unknown keys); the REMINDER_DAYS var is no longer read.
 
 import { can, log, type Who } from './roles';
 
-export interface Settings { separate_reviewer: boolean; email_notifications: boolean; reminder_days: number }
-export interface SettingsEnv { DB: D1Database; SEPARATE_REVIEWER?: string; EMAIL_NOTIFICATIONS?: string; REMINDER_DAYS?: string; RESEND_API_KEY?: string; STAGING?: string }
+export interface Settings { separate_reviewer: boolean; email_notifications: boolean }
+export interface SettingsEnv { DB: D1Database; SEPARATE_REVIEWER?: string; EMAIL_NOTIFICATIONS?: string; RESEND_API_KEY?: string; STAGING?: string }
 
 type Def = { label: string; help: string; type: 'boolean'; default: boolean } | { label: string; help: string; type: 'number'; default: number; min: number; max: number; unit: string };
 export const SETTINGS: Record<keyof Settings, Def> = {
@@ -24,12 +27,8 @@ export const SETTINGS: Record<keyof Settings, Def> = {
     help: 'When on, nobody can approve an ad they uploaded or last edited (copy edits, re-renders and replaced files count), and new uploads can’t start as Approved. Off: any editor can approve any ad.',
   },
   email_notifications: {
-    label: 'Email people about reviews', type: 'boolean', default: true,
-    help: 'Review requests go to the campaign’s reviewer (or every editor if it has none); “needs changes” and “approved” go to whoever uploaded or last edited the ad; plus the daily reminder below. The bell shows the same either way.',
-  },
-  reminder_days: {
-    label: 'Remind reviewers about ads waiting longer than', type: 'number', default: 3, min: 0, max: 30, unit: 'days',
-    help: 'Every weekday morning, each reviewer gets one message listing the ads that have waited longer than this for their review. 0 = no reminders.',
+    label: 'Send email from the ad library', type: 'boolean', default: true,
+    help: 'Only what needs the person: review requests (to the campaign’s reviewer, or every editor if it has none), “changes requested” to whoever uploaded or last edited the ad, at most two reminders per ad (after 2 and 5 working days), and @mentions and daily summaries for people who keep them on in their own Email settings. Everything else, like “approved”, stays in the bell. Off: no email at all.',
   },
 };
 
@@ -38,7 +37,7 @@ const num = (v: unknown, d: Extract<Def, { type: 'number' }>) => {
   const n = typeof v === 'number' ? v : parseInt(String(v), 10);
   return Number.isInteger(n) && n >= d.min && n <= d.max ? n : null;
 };
-const ENV_KEY: Record<keyof Settings, keyof SettingsEnv> = { separate_reviewer: 'SEPARATE_REVIEWER', email_notifications: 'EMAIL_NOTIFICATIONS', reminder_days: 'REMINDER_DAYS' };
+const ENV_KEY: Record<keyof Settings, keyof SettingsEnv> = { separate_reviewer: 'SEPARATE_REVIEWER', email_notifications: 'EMAIL_NOTIFICATIONS' };
 
 /** The defaults from configuration (code, or a Worker var that overrides it). */
 export function configDefaults(env: SettingsEnv): Settings {

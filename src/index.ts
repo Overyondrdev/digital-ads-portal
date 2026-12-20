@@ -20,6 +20,8 @@ import { editors, inbox, notify } from './notify';
 import { getSettings, isAuthor, settingsApi } from './settings';
 import { isStaging, stagingRoute, withRibbon } from './staging';
 import { requestReview, reviewOutcome, reviewQueue, sendReminders } from './review';
+import { emailPrefsApi, mention, mentionedPeople, runMailJobs, unsubscribe } from './mail-jobs';
+import { UNSUBSCRIBE_PATH } from './email';
 import { quietly, retry } from './resilience.js';
 import { HUB_PREFIX, hubFetch } from './hub.js';
 import { OPS_ORIGIN, OPS_ROLES_PATH, opsRoles } from './ops-roles';
@@ -37,7 +39,6 @@ interface Env {
   SLACK_WEBHOOK_URL?: string; // optional secret: Slack incoming webhook for notifications (src/notify.ts)
   SEPARATE_REVIEWER?: string; // optional: default of the "a different person must approve" setting (src/settings.ts)
   EMAIL_NOTIFICATIONS?: string; // optional: default of the "email people about reviews" setting
-  REMINDER_DAYS?: string; // optional: default of the daily reminder's "waiting longer than" (days; 0 = off)
   RESEND_API_KEY?: string; // optional secret: Resend key (sending access) for email (src/email.ts); none = no email
   MAIL_FROM?: string; // sender address (ads@overyondrdev.com) and name
   MAIL_FROM_NAME?: string;
@@ -471,10 +472,13 @@ async function addComment(request: Request, env: Env, id: string, who: Who, ctx:
   if (!body) return err(400, 'Write a comment first.');
   await env.DB.prepare('INSERT INTO comments (ad_id, author_email, type, body, created_at) VALUES (?, ?, ?, ?, ?)')
     .bind(id, email, COMMENT_TYPES.includes(b.type) ? b.type : 'other', body, now()).run();
-  // Editors hear about suggestions and comments; the uploader hears about comments on their ad.
+  // @mentioned people (who can see the ad) get their own note and, after 10 minutes, an email (src/mail-jobs.ts).
+  const mentioned = await quietly('mentions', () => mentionedPeople(env, body, { status: String(ad.status) }, email), [] as string[]);
+  await quietly('mention', () => mention(env, mentioned, { actor: email, setId: ad.set_id, adId: id, title: ad.title, body }, ctx));
+  // Editors hear about suggestions and comments; the uploader hears about comments on their ad (bell only).
   const name = email.split('@')[0];
   const suggestion = b.type === 'content';
-  await notify(env, [...(await editors(env)), ad.uploaded_by], { kind: suggestion ? 'suggestion' : 'comment', actor: email, setId: ad.set_id, adId: id,
+  await notify(env, [...(await editors(env)), ad.uploaded_by].filter((e) => !mentioned.includes(e)), { kind: suggestion ? 'suggestion' : 'comment', actor: email, setId: ad.set_id, adId: id,
     text: `${name} ${suggestion ? 'suggested a change on' : 'commented on'} ${ad.title}: “${body.slice(0, 140)}${body.length > 140 ? '…' : ''}”` }, ctx);
   return comments(env, id, who);
 }
@@ -744,6 +748,8 @@ async function api(request: Request, env: Env, path: string, email: string, ctx:
     return json(r.body, r.status);
   }
   if (seg[0] === 'me' && seg[1] === 'tour' && m === 'POST') return setTourRole(request, env, who);
+  // Your own Email settings (src/mail-jobs.ts): mentions, daily summary; "asked to act" is always on.
+  if (seg[0] === 'me' && seg[1] === 'email' && seg.length === 2) return emailPrefsApi(request, env, email);
   if (seg[0] === 'me') { await seen(env, email); return json({ email, role: who.role, owner: who.owner, tourRole: await tourRole(env, email), settings: await getSettings(env) }); }
   if (seg[0] === 'help' && seg[1] === 'contacts' && m === 'GET') return helpContacts(env);
   if (seg[0] === 'help' && seg[1] === 'feedback' && m === 'POST') return helpFeedback(request, env, who);
@@ -843,10 +849,16 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   if (url.pathname === OPS_HEALTH) return opsHealth(request, env);
   // The Yondr home's hub API lives on the binding-only entrypoint `Hub` (below; src/hub.js), never on the public host.
   if (url.pathname.startsWith(HUB_PREFIX)) return err(404, 'Not found.');
+  // One-click unsubscribe from an email (RFC 8058): no session, the signed token is the authority, and it can only turn
+  // one optional kind (mentions or the daily summary) off for one person. GET just opens Email settings.
+  if (url.pathname === UNSUBSCRIBE_PATH) return unsubscribe(request, env, url);
   const email = await signedInEmail(request, env);
   // The staging twin's tools (test sign-in, reset, sample data, Outbox). A plain 404 in production: see src/staging.ts.
   if (url.pathname === '/__staging' || url.pathname.startsWith('/__staging/'))
-    return stagingRoute(request, env, url, email, { reminders: (days) => sendReminders(env, days) });
+    return stagingRoute(request, env, url, email, {
+      reminders: (b) => sendReminders(env, { now: b.at ? new Date(b.at) : undefined, extraDays: b.days, force: true }),
+      emailRun: (b) => runMailJobs(env, (now) => sendReminders(env, { now }), b.at ? new Date(b.at) : undefined),
+    });
   if (!email) {
     // Pages go to the Yondr Google sign-in and come back; API calls and files get a 401.
     if ((request.method === 'GET' || request.method === 'HEAD') && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/files/'))
@@ -899,8 +911,12 @@ export default {
     // Staging only: the "STAGING · test data" ribbon on every page.
     return isStaging(env) ? withRibbon(res) : res;
   },
-  // The daily review reminder ([triggers] in wrangler.toml, weekdays; staging has no crons: POST /__staging/reminders).
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(sendReminders(env).then((r) => console.log('review reminders', JSON.stringify(r)), (e) => console.error('review reminders failed', e)));
+  // The email run ([triggers] in wrangler.toml, every 5 minutes; staging has no crons: POST /__staging/email-run and
+  // /__staging/reminders): mentions that have waited 10 minutes, then, on working days 8:00–18:00 New York, daily
+  // summaries and review reminders (src/mail-jobs.ts, src/review.ts).
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    const now = new Date(event.scheduledTime || Date.now());
+    ctx.waitUntil(runMailJobs(env, (at) => sendReminders(env, { now: at }), now)
+      .then((r) => console.log('email run', JSON.stringify(r)), (e) => console.error('email run failed', e)));
   },
 } satisfies ExportedHandler<Env>;

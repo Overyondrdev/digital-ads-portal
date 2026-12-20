@@ -134,6 +134,7 @@
       action: isEditor() ? { label: 'New campaign', icon: 'plus', onClick: later(function () { campaignSetForm(null); }) } : null,
       groups: groups,
       foot: [{ id: 'help', label: 'Help', icon: 'help', onClick: later(function () { togglePop('help-menu', 'help'); }) },
+        { id: 'email', label: 'Email settings', icon: 'gear', onClick: later(function () { emailSettings(); }) },
         { id: 'signout', label: 'Sign out', icon: 'signout', href: SIGN_OUT }],
       me: { email: me, name: fullName(me), role: roleLabel },
     });
@@ -891,7 +892,7 @@
   }
   function commentsSection(c) {
     var type = 'design';
-    var ta = h('textarea', { class: 'input', rows: 3, maxlength: 5000, placeholder: 'What works, what should change? Be specific: copy, colour, image, legibility…', 'aria-label': 'Your comment on this ad' });
+    var ta = h('textarea', { class: 'input', rows: 3, maxlength: 5000, placeholder: 'What works, what should change? Be specific: copy, colour, image, legibility…', 'aria-label': 'Your comment on this ad', 'aria-describedby': 'cm-mention-hint' });
     var chips = h('div', { class: 'fgroup', role: 'group', 'aria-label': 'Kind of comment' });
     FB_TYPES.forEach(function (t) {
       chips.appendChild(h('button', { type: 'button', class: 'chip', 'aria-pressed': String(t[0] === type), text: t[1], onclick: function (e) {
@@ -908,7 +909,7 @@
         .then(function (r) { ta.value = ''; c.stats.comments = r.items.length; paintComments(r); toast('Comment posted'); renderGrid(); })
         .catch(function (er) { errEl.textContent = er.message; })
         .then(function () { send.disabled = false; });
-    } }, [chips, ta, errEl, h('div', { class: 'foot' }, [send])]);
+    } }, [chips, ta, h('span', { class: 'hint', id: 'cm-mention-hint', text: 'Type @ and someone’s name as in their email (e.g. @dana.lee) to mention them: they’re told in the bell, and by email unless they turned mentions off.' }), errEl, h('div', { class: 'foot' }, [send])]);
     return h('section', {}, [h('h3', { text: 'Comments' }), h('ul', { class: 'fb-list', 'data-comments': '' }, [h('li', { text: 'Loading…' })]), h('div', { style: 'height:12px' }), form]);
   }
   function paintComments(r) {
@@ -1127,7 +1128,7 @@
       h('div', { class: 'two' }, [field('status', 'Status', status), field('owner_email', 'Owner', h('input', { class: 'input', type: 'email', 'data-people': true, autocomplete: 'off', value: c.owner_email || '', placeholder: 'Type a name' }))]),
       h('div', { class: 'two' }, [field('start_date', 'Starts', h('input', { class: 'input', type: 'date', value: c.start_date || '' })), field('end_date', 'Ends', h('input', { class: 'input', type: 'date', value: c.end_date || '' }))]),
       field('reviewer_email', 'Reviewer (optional)', h('input', { class: 'input', type: 'email', 'data-people': true, autocomplete: 'off', value: c.reviewer_email || '', placeholder: 'Type a name', 'aria-describedby': 'cf-reviewer-hint' })),
-      h('p', { class: 'hint', id: 'cf-reviewer-hint', style: 'margin:-6px 0 4px', text: 'Gets the review requests for this campaign’s ads (bell and email) and the daily reminder. Must be an editor. Empty: every editor is asked.' }),
+      h('p', { class: 'hint', id: 'cf-reviewer-hint', style: 'margin:-6px 0 4px', text: 'Gets the review requests for this campaign’s ads (bell and email) and at most two reminders per ad. Must be an editor. Empty: every editor is asked.' }),
       h('fieldset', { class: 'cf-links' }, [h('legend', { text: 'Reference links (optional)' }),
         field('study_url', 'Main reference, e.g. the study or brief', h('input', { class: 'input', type: 'url', inputmode: 'url', placeholder: 'https://', value: c.study_url || '' })),
         field('release_url', 'Second reference, e.g. the press release', h('input', { class: 'input', type: 'url', inputmode: 'url', placeholder: 'https://', value: c.release_url || '' }))]),
@@ -1824,7 +1825,7 @@
     var rs = r.settings || settings;
     var all = r.ads.map(function (a) { return { id: a.id, key: a.r2_key, posterKey: a.poster_key, kind: a.kind, w: a.width, h: a.height, bytes: a.bytes, updated: a.updated_at,
       title: a.title, headlineText: a.headline || a.title, setId: a.set_id, setName: a.set_name || a.set_id, reviewer: a.reviewer_email, uploadedBy: a.uploaded_by, meta: a.meta || {},
-      status: 'in_review', waiting: a.waiting_days }; });
+      status: 'in_review', waiting: a.waiting_days, overdue: !!a.overdue }; });
     var ok = function (c) { return !rs.separate_reviewer || !mine(c); };
     var mineCount = all.filter(function (c) { return c.reviewer === me; }).length;
     if (!mineCount) rqOnly = false;
@@ -1897,12 +1898,12 @@
       list.forEach(function (c) {
         var cb = h('input', { type: 'checkbox', checked: sel.has(c.id), disabled: !ok(c), 'aria-label': 'Select ' + c.title });
         cb.addEventListener('change', function () { if (cb.checked) sel.add(c.id); else sel.delete(c.id); paintBar(); });
-        var late = rs.reminder_days && c.waiting > rs.reminder_days;
+        var late = c.overdue;   // the second (last) reminder has gone: 5 working days (src/email-rules.js)
         ul.appendChild(h('li', { class: 'rq-row', 'data-id': c.id }, [cb,
           h('a', { class: 'rq-thumb', href: campUrl(c.setId, 'ads') + '#ad=' + encodeURIComponent(c.id), 'aria-label': 'Open ' + c.title }, [adImg(c, { alt: '' })]),
           h('div', { class: 'rq-info' }, [h('b', { text: c.title }),
             h('span', { class: 'muted-ink', text: c.setName + ' · ' + c.w + '×' + c.h + ' · ' + (mine(c) ? 'yours' : person(c.meta.rerenderedBy || c.uploadedBy)) }),
-            h('span', { class: 'pill rq-wait' + (late ? ' late' : ''), text: 'Waiting ' + waitText(c.waiting) })]),
+            h('span', { class: 'pill rq-wait' + (late ? ' late' : ''), text: (late ? 'Overdue · waiting ' : 'Waiting ') + waitText(c.waiting) })]),
           h('div', { class: 'rq-row-actions' }, [
             h('button', { type: 'button', class: 'btn line sm', 'aria-label': 'Needs changes: ' + c.title, html: ICON.pen + ' Needs changes', onclick: function () { act([c.id], 'needs_changes'); } }),
             h('button', { type: 'button', class: 'btn forest sm', 'aria-label': 'Approve ' + c.title, html: ICON.check + ' Approve', disabled: !ok(c),
@@ -1956,7 +1957,7 @@
     return Promise.resolve(start).catch(function (e) {
       showView('home');
       renderError($('[data-view="home"]'), 'The ad library couldn’t load', e, function () { location.reload(); });
-    }).then(function () { booted = true; });
+    }).then(function () { booted = true; openSettingsFromLink(); });
   }
 
   // ---------------------------------------------------------------- notifications (the bell)
@@ -1978,10 +1979,11 @@
   function paintInbox(r) {
     var box = $('#inbox');
     box.innerHTML = '';
-    box.appendChild(h('div', { class: 'inbox-head' }, [h('b', { text: 'Notifications' }),
-      r.unread ? h('button', { type: 'button', class: 'linkbtn', text: 'Mark all read', onclick: function () { api('notifications/read', { method: 'POST', body: { all: true } }).then(loadInbox); } }) : null]));
-    if (!r.items.length) { box.appendChild(h('p', { class: 'inbox-empty', text: 'Nothing yet. Suggestions, comments, reviews and role changes show up here.' })); return; }
-    var ICONS = { suggestion: 'pen', comment: 'chat', review_needed: 'eye', changes_requested: 'undo', role: 'star', approved: 'check', review_reminder: 'eye' };
+    box.appendChild(h('div', { class: 'inbox-head' }, [h('b', { text: 'Notifications' }), h('span', { style: 'display:flex;gap:12px' }, [
+      h('button', { type: 'button', class: 'linkbtn', text: 'Email settings', 'data-email-settings-open': '', onclick: function () { if (box.hidePopover) box.hidePopover(); emailSettings(); } }),
+      r.unread ? h('button', { type: 'button', class: 'linkbtn', text: 'Mark all read', onclick: function () { api('notifications/read', { method: 'POST', body: { all: true } }).then(loadInbox); } }) : null])]));
+    if (!r.items.length) { box.appendChild(h('p', { class: 'inbox-empty', text: 'Nothing yet. Suggestions, comments, mentions, reviews and role changes show up here.' })); return; }
+    var ICONS = { suggestion: 'pen', comment: 'chat', mention: 'chat', review_needed: 'eye', changes_requested: 'undo', role: 'star', approved: 'check', review_reminder: 'eye', review_overdue: 'eye' };
     box.appendChild(h('ul', { class: 'inbox-list' }, r.items.map(function (n) {
       return h('li', {}, [h('button', { type: 'button', class: n.read_at ? '' : 'unread', onclick: function () {
         if (!n.read_at) api('notifications/read', { method: 'POST', body: { id: n.id } }).then(loadInbox);
@@ -2097,6 +2099,60 @@
     }).catch(function (e) { box.innerHTML = ''; box.appendChild(h('p', { class: 'notice', text: e.message })); });
     return box;
   }
+  // ---------------------------------------------------------------- Email settings (everyone; src/mail-jobs.ts)
+  // The platform's one Email settings panel (handbook 06 "Emails to people"): Asked to act (always on, locked),
+  // Mentions (on/off), Daily summary (off or an hour, Eastern). Opened from the sidebar, the bell and ?settings=email.
+  function emailSettings() {
+    var body = h('div', { style: 'padding:20px', 'data-email-settings': '' }, [h('p', { class: 'loading', text: 'Loading…' })]);
+    sheet('Email settings', body);
+    api('me/email').then(function (r) {
+      body.innerHTML = '';
+      var status = h('p', { class: 'hint', style: 'margin:0 0 12px', 'data-email-status': '', text: r.email.staging ? 'Staging: emails are kept in the Outbox and never sent.'
+        : r.email.configured ? 'Emails come from ads@overyondrdev.com, only when they need you. Everything else is in the bell.'
+          : 'Email isn’t set up yet, so nothing is emailed. Your choices are kept for when it is.' });
+      var save = function (change, undo, ctl, done) {
+        ctl.disabled = true;
+        return api('me/email', { method: 'PUT', body: change }).then(function (res) { r = res; toast(done(res)); })
+          .catch(function (e) { undo(); toast(e.message); }).then(function () { ctl.disabled = false; });
+      };
+      var row = function (ctl, id, label, help) {
+        return h('div', { class: 'setting-row', style: 'display:flex;gap:12px;align-items:flex-start;margin-top:16px' }, [ctl,
+          h('div', {}, [h('label', { for: id, style: 'font-weight:600', text: label }), h('p', { id: id + '-help', class: 'hint', style: 'margin:4px 0 0', text: help })])]);
+      };
+      var asks = h('input', { type: 'checkbox', id: 'em-asks', checked: true, disabled: true, 'aria-describedby': 'em-asks-help' });
+      var mentions = h('input', { type: 'checkbox', id: 'em-mentions', checked: !!r.mentions, 'aria-describedby': 'em-mentions-help' });
+      mentions.addEventListener('change', function () {
+        save({ mentions: mentions.checked }, function () { mentions.checked = !mentions.checked; }, mentions, function (res) { return 'Mention emails ' + (res.mentions ? 'on' : 'off'); });
+      });
+      var summary = h('select', { class: 'input', id: 'em-summary', style: 'width:auto;margin-top:6px', 'aria-describedby': 'em-summary-help' },
+        [h('option', { value: '', text: 'Off', selected: r.summary_hour === null })].concat(r.summary_hours.map(function (hr) {
+          return h('option', { value: String(hr), text: hr + ':00 (' + r.timezone + ')', selected: r.summary_hour === hr });
+        })));
+      var prevSummary = summary.value;
+      summary.addEventListener('change', function () {
+        var v = summary.value === '' ? null : parseInt(summary.value, 10);
+        save({ summary_hour: v }, function () { summary.value = prevSummary; }, summary, function (res) {
+          prevSummary = summary.value;
+          return res.summary_hour === null ? 'Daily summary off' : 'Daily summary at ' + res.summary_hour + ':00';
+        });
+      });
+      body.appendChild(status);
+      body.appendChild(row(asks, 'em-asks', 'Asked to act (always on)', r.asks.reason + ' Asks come right away; a reminder comes at most twice, after 2 and 5 working days.'));
+      body.appendChild(row(mentions, 'em-mentions', 'Mentions', 'When someone @mentions you in a comment: one email after 10 minutes (three or more become one email), at most 10 a day.'));
+      body.appendChild(h('div', { class: 'setting-row', style: 'margin-top:16px' }, [h('label', { for: 'em-summary', style: 'font-weight:600;display:block', text: 'Daily summary' }), summary,
+        h('p', { id: 'em-summary-help', class: 'hint', style: 'margin:4px 0 0', text: 'Everything else (approvals, comments, role changes) stays in the bell. Pick a time to get one email a day on working days with what’s new; nothing is sent when there’s nothing new.' })]));
+      body.appendChild(h('p', { class: 'hint', style: 'margin:18px 0 0', text: 'You’re never emailed about your own actions, and never more than once an hour about the same thing.' }));
+    }).catch(function (e) { body.innerHTML = ''; body.appendChild(h('p', { class: 'notice', text: e.message })); });
+  }
+  // From an email's footer: /?settings=email opens the panel once the app has loaded.
+  function openSettingsFromLink() {
+    var q = new URLSearchParams(location.search);
+    if (q.get('settings') !== 'email') return;
+    q.delete('settings');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+    emailSettings();
+  }
+
   // Deleted ads, files and placements are never erased: admins see them here and can restore them.
   function deletedPanel() {
     var box = h('div', { class: 'panel', style: 'margin-top:20px', 'data-deleted': '' }, [h('h2', { id: 'deleted-title', text: 'Deleted items' }), h('p', { class: 'loading', text: 'Loading…' })]);
