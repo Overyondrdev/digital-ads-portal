@@ -850,3 +850,7 @@ table.spec th, table.matrix thead th { font-weight: 400; color: var(--y-sub); }
 .specs dd { min-width: 0; }
 .specs .y-person { display: flex; max-width: 100%; align-items: flex-start; }
 .specs .y-person > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+
+/* Your profile: the person's Google photo (or initials) beside their name, as in every portal */
+.me-id { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.me-id h1 { overflow-wrap: anywhere; }
