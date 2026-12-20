@@ -2118,8 +2118,8 @@
     document.title = 'Your profile · Ad library · Yondr';
     var root = $('[data-view="me"]');
     root.innerHTML = '';
-    root.appendChild(h('div', { class: 'home-head' }, [h('div', {}, [h('p', { class: 'eyebrow', text: 'Your profile' }),
-      h('h1', { id: 'me-title', tabindex: '-1', text: me ? fullName(me) : 'Your profile' })]), helpLink('email-settings', 'Email settings')]));
+    root.appendChild(h('div', { class: 'home-head' }, [h('div', { class: 'me-id' }, [avatar(me, 'lg'), h('div', {}, [h('p', { class: 'eyebrow', text: 'Your profile' }),
+      h('h1', { id: 'me-title', tabindex: '-1', text: me ? fullName(me) : 'Your profile' })])]), helpLink('email-settings', 'Email settings')]));
     if (me) root.appendChild(h('p', { class: 'muted-ink', style: 'margin:0 0 4px', text: me + ' · ' + (ROLE_NAMES[role] || role) }));
     var panel = h('div', { class: 'panel', style: 'margin-top:16px;max-width:640px', 'data-email-settings': '' }, [h('h2', { id: 'email-title', text: 'Email settings' }), h('p', { class: 'loading', text: 'Loading…' })]);
     root.appendChild(panel);
