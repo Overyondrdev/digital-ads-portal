@@ -1,6 +1,6 @@
 // The platform's email rule (handbook 06 "Emails to people"), in the ad library: the pure rules (src/email-rules.js)
 // and the whole flow through the real Worker on the staging twin, where every email lands in the Outbox.
-//   own action · one email per item per hour · asks right away and not switchable · mention delay and bundle ·
+//   own action · one email per item per hour (not for asks) · asks right away and not switchable · mention delay and bundle ·
 //   daily mention cap · reminders (two at most, working hours) · summary off by default, never empty ·
 //   List-Unsubscribe headers · the one-click endpoint's signature check.
 import { after, before, describe, test } from 'node:test';
@@ -139,17 +139,30 @@ describe('the email rule in the ad library (staging Outbox)', () => {
     await as(EDITOR2, 'PUT', '/api/me/email', { mentions: true });
   });
 
-  test('one email per item per person per hour: a second upload to the same campaign stays in the bell', async () => {
+  test('asks are never held back by the hourly limit: a second upload to the same campaign is emailed too', async () => {
     clearOutbox();
     s.sql.exec('DELETE FROM notifications');
     await as(EDITOR, 'POST', '/api/sets/camp/rerendered', { kind: 'upload', count: 1 });
     await as(EDITOR, 'POST', '/api/sets/camp/rerendered', { kind: 'upload', count: 1 });
-    assert.equal(to(await emails(), EDITOR2, 'review_needed').length, 1);
-    assert.equal(bell(EDITOR2, 'review_needed').length, 2);
-    // An hour later it may go again.
-    s.sql.exec("UPDATE email_log SET created_at = '2026-01-01T00:00:00.000Z'");
-    await as(EDITOR, 'POST', '/api/sets/camp/rerendered', { kind: 'upload', count: 1 });
     assert.equal(to(await emails(), EDITOR2, 'review_needed').length, 2);
+    assert.equal(bell(EDITOR2, 'review_needed').length, 2);
+  });
+
+  test('one email per item per person per hour (mentions): a second mention on the same ad waits for the bell/summary', async () => {
+    clearOutbox();
+    s.sql.exec('DELETE FROM email_queue');
+    s.sql.exec("UPDATE ads SET status = 'approved' WHERE id = 'camp-ok'");
+    const later = () => new Date(Date.now() + 11 * 60_000);
+    await as(EDITOR, 'POST', '/api/ads/camp-ok/comments', { body: '@ada.admin first' });
+    assert.equal((await run(later())).body.mentions.emailed, 1);
+    await as(EDITOR, 'POST', '/api/ads/camp-ok/comments', { body: '@ada.admin second' });
+    const r = await run(later());
+    assert.equal(r.body.mentions.emailed, 0);
+    assert.equal(r.body.mentions.toSummary, 1);
+    assert.equal(to(await emails(), ADMIN, 'mention').length, 1);
+    // An ask about the same campaign still goes right away in that hour.
+    await as(EDITOR, 'POST', '/api/sets/camp/rerendered', { kind: 'upload', count: 1 });
+    assert.equal(to(await emails(), ADMIN, 'review_needed').length, 1);
   });
 
   test('approved: bell only; changes requested: an email to the author', async () => {

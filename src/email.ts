@@ -7,14 +7,15 @@
 //
 // The platform's email rule (handbook 06 "Emails to people"; the kinds and limits are in ./email-rules.js):
 //   - Never an email about your own action (`actor` is left out).
-//   - At most one email per item per person per hour (`item`, checked against email_log): later ones stay in the bell.
+//   - At most one email per item per person per hour (`item`, checked against email_log) for mentions and other
+//     optional mail: later ones stay in the bell. Asks (src/email-rules.js ASKS) always go right away.
 //   - Every email: a subject naming the item and what is needed, one button, a plain-text part, a "You're getting
 //     this because …" line, a footer link to Email settings, List-Unsubscribe (asks: the settings page; optional kinds:
 //     a signed one-click link, plus List-Unsubscribe-Post), From ads@, Reply-To the person who acted.
 
 import { captureMessage, isStaging, type StagingEnv } from './staging';
 import { getSettings, type SettingsEnv } from './settings';
-import { ITEM_GAP_MS, OPTIONAL } from './email-rules.js';
+import { ASKS, ITEM_GAP_MS, OPTIONAL } from './email-rules.js';
 
 export interface EmailEnv extends SettingsEnv {
   RESEND_API_KEY?: string;
@@ -135,7 +136,8 @@ async function recipients(env: EmailEnv & StagingEnv, to: (string | null | undef
   const actor = (m.actor || '').toLowerCase();
   let people = [...new Set(to.filter((e): e is string => !!e).map((e) => e.toLowerCase()))]
     .filter((e) => e !== actor && domains.some((d) => e.endsWith('@' + d)));
-  if (m.item && people.length) {
+  // Asks are never held back (handbook PR #148): only optional kinds (mentions, summaries) wait for the next email.
+  if (m.item && people.length && !ASKS.includes(m.kind)) {
     const since = new Date(now - ITEM_GAP_MS).toISOString();
     const { results } = await env.DB.prepare(`SELECT DISTINCT to_email FROM email_log WHERE item = ? AND created_at > ? AND status IN ('sent', 'outbox')
       AND to_email IN (${people.map(() => '?').join(',')})`).bind(m.item, since, ...people).all<{ to_email: string }>();
@@ -147,7 +149,8 @@ async function recipients(env: EmailEnv & StagingEnv, to: (string | null | undef
 
 /**
  * Email each person (one message each). Returns the people it went to (or who got it in the staging Outbox).
- * Left out: the actor, people outside the allowed domains, and anyone emailed about the same item in the last hour.
+ * Left out: the actor, people outside the allowed domains, and (optional kinds only) anyone emailed about the same
+ * item in the last hour. Asks are never held back.
  */
 export async function sendEmail(env: EmailEnv & StagingEnv, to: (string | null | undefined)[], m: Mail, nowMs = Date.now()): Promise<string[]> {
   if (!(await emailOn(env))) return [];

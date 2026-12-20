@@ -272,16 +272,17 @@ The platform's rule for every portal (website repo handbook 06 "Emails to people
 
 | Email | Trigger | To | Kind | When |
 | --- | --- | --- | --- | --- |
-| `review_needed` | ads uploaded or re-rendered | the campaign's reviewer, else every editor (not the uploader) | **Asked to act** | right away |
+| `review_needed` | ads uploaded or re-rendered | the campaign's reviewer, else every editor (not the uploader) | **Asked to act** | right away, every time |
 | `changes_requested` | needs changes / thumbs-down | the ad's authors (not the reviewer) | **Asked to act** | right away |
 | `review_reminder` | an ad still in review | reviewer(s), never its authors | **Asked to act** (reminder) | after 2, then 5 working days; never a third |
 | `mention` | `@dana.lee` in a comment, for people who can see the ad | the person mentioned | **Mentioned** (on by default) | after 10 minutes; 3+ pending = one email; ≤ 10 a day |
 | `summary` | unread bell notes since the last summary | people who picked a time | **Daily summary** (off by default) | working days, their hour; never empty |
 | — | approved, comments, suggestions, role changes, overdue | — | **Everything else** | bell only (and the summary) |
 
-- **Limits**: never an email about your own action; at most **one email per item per person per hour** (`email_log.item`:
-  `review:<campaign>`, `changes:<campaign>`, `ad:<id>`; a later one in that hour stays in the bell and the review
-  queue); the same ask is never emailed twice (`review_reminders`, per ad, reviewer and version); at most 10 mention
+- **Limits**: never an email about your own action; at most **one email per item per person per hour** for mentions
+  and other optional mail (`email_log.item`, e.g. `ad:<id>`; a later one in that hour stays in the bell and the
+  summary). **Asks are never held back** by that limit (handbook PR #148): every review request and "changes
+  requested" goes right away; the same ask is never emailed twice (`review_reminders`, per ad, reviewer and version); at most 10 mention
   emails per person per day (the rest stay in the bell and the summary); reminders and summaries only on working days
   8:00–18:00 New York (weekdays; public holidays are not skipped).
 - **Every email**: a subject naming the item and what is needed, one button, a plain-text part, "You're getting this

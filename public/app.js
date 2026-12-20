@@ -2141,7 +2141,7 @@
       body.appendChild(row(mentions, 'em-mentions', 'Mentions', 'When someone @mentions you in a comment: one email after 10 minutes (three or more become one email), at most 10 a day.'));
       body.appendChild(h('div', { class: 'setting-row', style: 'margin-top:16px' }, [h('label', { for: 'em-summary', style: 'font-weight:600;display:block', text: 'Daily summary' }), summary,
         h('p', { id: 'em-summary-help', class: 'hint', style: 'margin:4px 0 0', text: 'Everything else (approvals, comments, role changes) stays in the bell. Pick a time to get one email a day on working days with what’s new; nothing is sent when there’s nothing new.' })]));
-      body.appendChild(h('p', { class: 'hint', style: 'margin:18px 0 0', text: 'You’re never emailed about your own actions, and never more than once an hour about the same thing.' }));
+      body.appendChild(h('p', { class: 'hint', style: 'margin:18px 0 0', text: 'You’re never emailed about your own actions. Mentions about the same ad come at most once an hour; asks always come right away.' }));
     }).catch(function (e) { body.innerHTML = ''; body.appendChild(h('p', { class: 'notice', text: e.message })); });
   }
   // From an email's footer: /?settings=email opens the panel once the app has loaded.

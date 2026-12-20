@@ -3,8 +3,7 @@
 // "Emails to people", via src/email-rules.js):
 //   - Review requested (uploads, re-renders): the campaign's reviewer (ad_sets.reviewer_email, migration 0007), or
 //     every editor and admin when it has none or the reviewer made the ads themselves. Bell + email right away (an ask:
-//     can't be switched off). One email per campaign per person per hour: later uploads in that hour are in the bell
-//     and the review queue.
+//     can't be switched off), every time: asks are never held back by the hourly limit (handbook PR #148).
 //   - Needs changes / thumbs-down: the bell as before (editors and the ad's authors); email to the authors (an ask:
 //     "changes requested").
 //   - Approved: the authors, bell only (plus their daily summary, if they chose one). Never Slack.

@@ -29,7 +29,6 @@ test('an admin sets the campaign’s reviewer; an upload asks only them, in the 
   const erin = await pageAs(browser, P.editor2);
   const erinMails = emailsTo(await outbox(admin), P.editor2, 'review_needed');
   const before = { admin: await bell(admin), erin: await bell(erin), mails: erinMails.length,
-    recent: erinMails.some((m) => m.link.endsWith(`campaign=${CAMPAIGN}`) && Date.now() - Date.parse(m.created_at) < 3600_000),
     adminMails: emailsTo(await outbox(admin), P.admin, 'review_needed').length };
 
   const eddie = await pageAs(browser, P.editor);
@@ -44,13 +43,11 @@ test('an admin sets the campaign’s reviewer; an upload asks only them, in the 
   uploadedId = (await campaign(eddie)).ads.find((a) => (a.meta.originalName || '') === 'e2e-review-300x250.jpg').id;
   await eddie.context().close();
 
-  // The email rule: at most one email per item (this campaign's review requests) per person per hour. If an earlier
-  // journey already emailed Erin about this campaign within the hour, this request stays in her bell.
-  const held = before.recent;
-  await expect.poll(async () => emailsTo(await outbox(admin), P.editor2, 'review_needed').length).toBe(before.mails + (held ? 0 : 1));
+  // Asks always go right away (the hourly limit never holds back an ask).
+  await expect.poll(async () => emailsTo(await outbox(admin), P.editor2, 'review_needed').length).toBe(before.mails + 1);
   const mail = emailsTo(await outbox(admin), P.editor2, 'review_needed')[0]; // newest first
   expect(mail.text).toMatch(/From: Yondr Ad Library \(staging\) <ads@overyondrdev\.com>/);
-  expect(mail.text).toMatch(/Subject: (An ad needs|\d+ ads need) your review/);
+  expect(mail.text).toMatch(/Subject: An ad needs your review/);
   expect(mail.text).toMatch(/You’re getting this because/);
   expect(mail.link).toBe(`https://staging-ads.overyondrdev.com/review?campaign=${CAMPAIGN}`);
   expect(emailsTo(await outbox(admin), P.admin, 'review_needed').length).toBe(before.adminMails); // earlier journeys emailed every editor
