@@ -15,7 +15,7 @@
     "deploy": "wrangler -c wrangler.toml deploy",
     "pull-copy": "node scripts/pull-copy.mjs --remote",
     "typecheck": "tsc -p tsconfig.json",
-    "check": "node scripts/check.mjs",
+    "check": "node scripts/check.mjs && node scripts/check-names.mjs",
     "fields": "node generator/fields.mjs",
     "migrate:staging": "wrangler -c wrangler.toml d1 migrations apply yondr-ad-portal-db-staging --remote --env staging",
     "deploy:staging": "wrangler -c wrangler.toml d1 migrations apply yondr-ad-portal-db-staging --remote --env staging && wrangler -c wrangler.toml deploy --env staging && node scripts/after-staging-deploy.mjs",
