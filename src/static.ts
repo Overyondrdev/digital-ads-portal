@@ -76,9 +76,36 @@ export const STATIC: Record<string, File> = {
 // The app's own pages (one HTML file; app.js routes them): / (Campaigns), /c/<campaign>[/<tab>], /people, /review, /me.
 const APP_PAGE = /^\/(?:index\.html|people|review|me|c\/[a-z0-9-]{2,160}(?:\/(?:overview|ads|placements|copy|files|edit))?)\/?$/;
 
-export function serveStatic(path: string): Response {
+/**
+ * Does the browser's If-None-Match name this ETag? Cloudflare turns a strong ETag into a weak one (W/"…") when it
+ * compresses a response, and the browser sends that back, so compare without the W/ (RFC 9110 weak comparison).
+ */
+export function etagMatches(header: string | null, etag: string | null | undefined): boolean {
+  if (!header || !etag) return false;
+  const bare = (t: string) => t.trim().replace(/^W\//, '');
+  return header.split(',').some((t) => t.trim() === '*' || bare(t) === bare(etag));
+}
+
+// A content hash per file, worked out once per isolate: lets the browser revalidate "no-cache" files (304, nothing
+// downloaded) instead of fetching the whole app on every visit (platform sweep, 2 Jan 2027).
+const ETAGS = new Map<File, string>();
+async function etagOf(f: File): Promise<string> {
+  let tag = ETAGS.get(f);
+  if (!tag) {
+    const bytes = typeof f.body === 'string' ? new TextEncoder().encode(f.body) : new Uint8Array(f.body);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    tag = '"' + [...digest.slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('') + '"';
+    ETAGS.set(f, tag);
+  }
+  return tag;
+}
+
+export async function serveStatic(path: string, request?: Request): Promise<Response> {
   const f = STATIC[APP_PAGE.test(path) ? '/' : path === '/help/' || path === '/help.html' ? '/help' : path];
   const headers = { 'x-robots-tag': 'noindex', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' };
   if (!f) return new Response('Not found', { status: 404, headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
-  return new Response(f.body, { headers: { ...headers, 'content-type': f.type, 'cache-control': f.cache } });
+  const etag = await etagOf(f);
+  const all = { ...headers, 'content-type': f.type, 'cache-control': f.cache, etag };
+  if (request && etagMatches(request.headers.get('if-none-match'), etag)) return new Response(null, { status: 304, headers: all });
+  return new Response(f.body, { headers: all });
 }
