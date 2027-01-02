@@ -888,8 +888,8 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   }
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
   // The brand fonts: only here, after the sign-in, same-origin (no CORS); never public (handbook 13 "Brand type").
-  if (url.pathname.startsWith('/fonts/')) return (await serveFont(request, env, { signedIn: !!email })) || serveStatic('/fonts/');
-  return serveStatic(url.pathname);
+  if (url.pathname.startsWith('/fonts/')) return (await serveFont(request, env, { signedIn: !!email })) || (await serveStatic('/fonts/'));
+  return serveStatic(url.pathname, request);
 }
 
 // The Yondr home (overyondrdev.com) reads GET /api/hub/summary and /api/hub/search here, as the person, over a service
